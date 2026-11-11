@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { EventType } from "@ag-ui/core";
-import { defineTool } from "@copilotkit/runtime/v2";
 import { CommandExitError, InvalidArgumentError, TimeoutError } from "@e2b/desktop";
 import { z } from "zod";
 import { ComputerService, computerIdentity } from "../apps/server/src/computer.ts";
@@ -25,6 +24,7 @@ import { computerInstructions, computerTools } from "../apps/server/src/computer
 import type { Config } from "../apps/server/src/config.ts";
 import { createStore, type Store } from "../apps/server/src/db.ts";
 import { tanstackAgent } from "../apps/server/src/engine/tanstack-agent.ts";
+import { defineTool } from "../apps/server/src/seams.ts";
 import type { ComputerCommand } from "../packages/domain/src/computer.ts";
 import { config as base } from "./helpers/computer.ts";
 import { modelFixture } from "./helpers/model.ts";

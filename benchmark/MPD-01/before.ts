@@ -18,7 +18,12 @@ test("before: complex task runs as one sequential agent (no delegation)", async 
   const calls: { name: string; arguments: object; at: number }[] = [];
   const script = (index: number) =>
     [
-      { name: "set_plan", arguments: { steps: ["Research topic A", "Research topic B", "Research topic C", "Aggregate findings"] } },
+      {
+        name: "set_plan",
+        arguments: {
+          steps: ["Research topic A", "Research topic B", "Research topic C", "Aggregate findings"],
+        },
+      },
       { name: "read_workspace", arguments: { section: "files" } },
       { name: "read_workspace", arguments: { section: "mail" } },
       { name: "read_workspace", arguments: { section: "calendar" } },
@@ -55,9 +60,8 @@ test("before: complex task runs as one sequential agent (no delegation)", async 
       result: done.result,
       attempts: done.attempts,
       plan: done.plan.map((s) => ({ title: s.title, status: s.status })),
-      childTasks: (await db.list<AgentTask>(owner, "tasks")).filter(
-        (t2) => t2.state.parentId,
-      ).length,
+      childTasks: (await db.list<AgentTask>(owner, "tasks")).filter((t2) => t2.state.parentId)
+        .length,
       toolCalls: calls.length,
       elapsedMs: elapsed,
       eventCount: events.length,

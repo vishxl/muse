@@ -1,11 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type BaseEvent, EventType, type RunAgentInput } from "@ag-ui/core";
-import {
-  BuiltInAgent,
-  convertInputToTanStackAI,
-  defineTool,
-  type ToolDefinition,
-} from "@copilotkit/runtime/v2";
+import { type Message as AgUiMessage, type BaseEvent, EventType } from "@ag-ui/core";
 import {
   chat,
   isContentPartArray,
@@ -16,9 +10,9 @@ import {
 import { type AnthropicChatModel, anthropicText } from "@tanstack/ai-anthropic";
 import { type GeminiTextModel, geminiText } from "@tanstack/ai-gemini";
 import { type OpenAIChatModel, openaiChatCompletions, openaiText } from "@tanstack/ai-openai";
-import { map, mergeMap, type Observable } from "rxjs";
-import { z } from "zod";
+import { mergeMap, Observable } from "rxjs";
 import { MODEL_MAX_RETRIES } from "../config.ts";
+import type { RunInput, ToolDef } from "../seams.ts";
 
 // Same "provider/model" strings, env vars and base URL formats as the AI SDK resolver in
 // @copilotkit/runtime. Each provider SDK retries transient failures up to MODEL_MAX_RETRIES times.
@@ -26,37 +20,33 @@ function adapter(spec: string) {
   const [, provider = "", model = ""] = spec.trim().match(/^([^/:]*)[/:](.*)$/) ?? [];
   if (!provider || !model.trim())
     throw new Error(
-      `Invalid model string "${spec}". Use "openai/gpt-5", "anthropic/claude-sonnet-4.5", or "google/gemini-2.5-pro".`,
+      `Invalid model string "${spec}". Use "openai/gpt-5", "anthropic/claude-sonnet-4-5" or "gemini/gemini-2.5-pro".`,
     );
-  const id = model.trim();
   switch (provider.toLowerCase()) {
     case "openai":
       // OpenAI-compatible endpoints that do not implement the Responses API
       // tool loop (e.g. DeepSeek) can opt into the Chat Completions wire format.
       if (process.env.OPENAI_CHAT_COMPLETIONS === "true")
-        return openaiChatCompletions(id as OpenAIChatModel, {
+        return openaiChatCompletions(model as OpenAIChatModel, {
           baseURL: process.env.OPENAI_BASE_URL,
           maxRetries: MODEL_MAX_RETRIES,
         });
-      return openaiText(id as OpenAIChatModel, {
+      return openaiText(model as OpenAIChatModel, {
         baseURL: process.env.OPENAI_BASE_URL,
         maxRetries: MODEL_MAX_RETRIES,
       });
     case "anthropic":
       // The AI SDK base URL ends in /v1; the Anthropic SDK adds /v1 itself.
-      return anthropicText(id as AnthropicChatModel, {
+      return anthropicText(model as AnthropicChatModel, {
         baseURL: process.env.ANTHROPIC_BASE_URL?.replace(/\/v1\/?$/, ""),
         maxRetries: MODEL_MAX_RETRIES,
       });
-    case "google":
     case "gemini":
-    case "google-gemini":
-      // The AI SDK base URL ends in /v1beta; @google/genai adds the API version itself.
-      return geminiText(id as GeminiTextModel, {
+    case "google":
+      // The AI SDK base URL ends in /v1beta; @google/genai adds the version itself.
+      return geminiText(model as GeminiTextModel, {
         httpOptions: {
           baseUrl: process.env.GOOGLE_GENERATIVE_AI_BASE_URL?.replace(/\/v1beta\/?$/, ""),
-          // @google/genai counts the first call in `attempts`.
-          retryOptions: { attempts: MODEL_MAX_RETRIES + 1 },
         },
       });
     default:
@@ -74,123 +64,165 @@ export function unknownProvider(
     ? ` For a model on your OPENAI_BASE_URL gateway, use "openai/${spec.trim()}".`
     : "";
   return new Error(
-    `Unknown provider "${provider}" in "${spec}". Supported: openai, anthropic, google (gemini).${hint}`,
+    `Unknown provider "${provider}" in "${spec}". Supported: openai, anthropic, google/gemini.${hint}`,
   );
 }
 
-// The classic BuiltInAgent always offers these two state tools. The converter turns their
-// results into STATE_SNAPSHOT / STATE_DELTA events.
-const stateTools = [
-  defineTool({
-    name: "AGUISendStateSnapshot",
-    description: "Replace the entire application state with a new snapshot",
-    parameters: z.object({ snapshot: z.any().describe("The complete new state object") }),
-    execute: async ({ snapshot }) => ({ success: true, snapshot }),
-  }),
-  defineTool({
-    name: "AGUISendStateDelta",
-    description: "Apply incremental updates to application state using JSON Patch operations",
-    parameters: z.object({
-      delta: z
-        .array(
-          z.object({
-            op: z.enum(["add", "replace", "remove"]).describe("The operation to perform"),
-            path: z.string().describe("JSON Pointer path (e.g., '/foo/bar')"),
-            value: z
-              .any()
-              .optional()
-              .describe(
-                "The value to set. Required for 'add' and 'replace' operations, ignored for 'remove'.",
-              ),
-          }),
-        )
-        .describe("Array of JSON Patch operations"),
-    }),
-    execute: async ({ delta }) => ({ success: true, delta }),
-  }),
-];
-
-/** A BuiltInAgent in TanStack factory mode with the options of the classic AI SDK mode. */
-export function tanstackAgent(options: {
-  model: string;
-  maxSteps: number;
-  tools: ToolDefinition[];
-  prompt: string;
-  /** Checked between model turns, after the current turn's tools have settled. */
-  shouldContinue?: () => boolean;
-  /** Said when the step limit, not the model, ends a run; otherwise the reply just stops. */
-  stepLimitNote?: string;
-}) {
-  const agent = new BuiltInAgent({
-    type: "tanstack",
-    factory: ({ input, abortController }) => {
-      const converted = convertInputToTanStackAI(input);
-      // Build the system prompt like the classic mode. It does not forward system messages.
-      let system = options.prompt;
-      if (input.context.length) {
-        system += "\n## Context from the application\n";
-        for (const ctx of input.context) system += `${ctx.description}:\n${ctx.value}\n`;
+/** Mirror of convertInputToTanStackAI in @copilotkit/runtime (minus state tools). */
+function convertInput(input: RunInput): { messages: AgUiMessage[]; systemPrompts: string[] } {
+  const chatRoles = new Set(["user", "assistant", "tool"]);
+  const messages = (input.messages as AgUiMessage[])
+    .filter((m) => chatRoles.has(m.role))
+    .map((m): AgUiMessage => {
+      const msg = {
+        id: m.id,
+        role: m.role,
+        content: typeof m.content === "string" ? m.content : "",
+      } as AgUiMessage;
+      if (m.role === "assistant" && "toolCalls" in m && m.toolCalls) {
+        (msg as { toolCalls: unknown }).toolCalls = m.toolCalls;
       }
-      if (
-        input.state !== undefined &&
-        input.state !== null &&
-        !(typeof input.state === "object" && Object.keys(input.state).length === 0)
-      )
-        system += `\n## Application State\nThis is state from the application that you can edit by calling AGUISendStateSnapshot or AGUISendStateDelta.\n\`\`\`json\n${JSON.stringify(input.state, null, 2)}\n\`\`\`\n`;
-      return chat({
-        adapter: adapter(options.model),
-        messages: converted.messages,
-        systemPrompts: system ? [system] : [],
-        tools: [
-          ...converted.tools,
-          ...[...options.tools, ...stateTools].map((tool) =>
-            toolDefinition({
-              name: tool.name,
-              description: tool.description,
-              inputSchema: tool.parameters as SchemaInput,
-            }).server((args) => (tool.execute as (args: unknown) => Promise<unknown>)(args)),
-          ),
-        ],
-        agentLoopStrategy: (state) =>
-          maxIterations(options.maxSteps)(state) && (options.shouldContinue?.() ?? true),
-        abortController,
-      });
-    },
-  });
-  const run = agent.run.bind(agent);
-  agent.run = (input: RunAgentInput) => {
-    const events = splitTextAtToolCalls(run(input)).pipe(map(textOnlyToolResult));
-    return options.stepLimitNote
-      ? reportStepLimit(events, options.maxSteps, options.stepLimitNote)
-      : events;
-  };
-  return agent;
+      if (m.role === "tool" && "toolCallId" in m) {
+        (msg as { toolCallId: string }).toolCallId = (m as { toolCallId: string }).toolCallId;
+      }
+      return msg;
+    });
+  const systemPrompts = (input.messages as AgUiMessage[])
+    .filter((m) => m.role === "system" || m.role === "developer")
+    .map((m) => (typeof m.content === "string" ? m.content : ""));
+  return { messages, systemPrompts };
 }
 
-/**
- * A tool can return TanStack content parts, e.g. text plus a screenshot. Inside the run
- * the adapters send them to the model as multimodal tool results. The AG-UI result event
- * would carry the same parts JSON-encoded, image data included, into the stored thread,
- * and later turns replay that history as plain text. Keep only the text parts there.
- */
-export function textOnlyToolResult(event: BaseEvent): BaseEvent {
-  if (event.type !== EventType.TOOL_CALL_RESULT) return event;
-  const content = (event as { content?: unknown }).content;
-  if (typeof content !== "string" || !content.startsWith("[")) return event;
-  let parts: unknown;
+/** The chat() run mapped to the event stream BuiltInAgent produced (chunk → event). */
+async function* runEvents(
+  input: RunInput,
+  signal: AbortSignal,
+  options: {
+    model: string;
+    maxSteps: number;
+    tools: ToolDef[];
+    prompt: string;
+    shouldContinue?: () => boolean;
+    stepLimitNote?: string;
+  },
+): AsyncGenerator<BaseEvent> {
+  const { messages, systemPrompts } = convertInput(input);
+  // The system prompt is assembled like the classic mode: the agent prompt plus
+  // context entries. System messages are not forwarded from the input.
+  let system = options.prompt;
+  for (const entry of systemPrompts) if (entry) system += `\n${entry}`;
+  yield { type: EventType.RUN_STARTED, threadId: input.threadId, runId: input.runId };
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal.addEventListener("abort", onAbort, { once: true });
+  // One message ID per assistant step: text after a tool result starts a new
+  // message, like the classic mode (splitTextAtToolCalls). Tool calls attach
+  // to the current text message via parentMessageId.
+  let messageId: string | undefined;
+  let afterToolCall = false;
+  let steps = 0;
+  let phase: "text" | "calling" | "results" = "text";
   try {
-    parts = JSON.parse(content);
-  } catch {
-    return event;
+    const stream = chat({
+      adapter: adapter(options.model),
+      messages: messages as never,
+      systemPrompts: system ? [system] : [],
+      tools: options.tools.map((tool) =>
+        toolDefinition({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.parameters as SchemaInput,
+        }).server((args) => tool.execute(args)),
+      ),
+      agentLoopStrategy: (state) =>
+        maxIterations(options.maxSteps)(state) && (options.shouldContinue?.() ?? true),
+      abortController: controller,
+      threadId: input.threadId,
+      runId: input.runId,
+    });
+    for await (const chunk of stream) {
+      if (signal.aborted) return;
+      switch (chunk.type) {
+        case EventType.TEXT_MESSAGE_START:
+        case EventType.TEXT_MESSAGE_END:
+          // The engine brackets its own messages; the CHUNK stream below is the
+          // source of truth, and the client transforms CHUNKs into brackets.
+          break;
+        case EventType.TEXT_MESSAGE_CONTENT:
+          if (!messageId || afterToolCall) messageId = chunk.messageId;
+          afterToolCall = false;
+          phase = "text";
+          yield {
+            type: EventType.TEXT_MESSAGE_CHUNK,
+            messageId,
+            role: "assistant",
+            delta: chunk.delta,
+          };
+          break;
+        case EventType.TOOL_CALL_START:
+          // Parallel calls of one model step arrive together; results end the step.
+          if (phase !== "calling") steps++;
+          phase = "calling";
+          yield {
+            type: EventType.TOOL_CALL_START,
+            toolCallId: chunk.toolCallId,
+            toolCallName: chunk.toolCallName,
+            ...(messageId ? { parentMessageId: messageId } : {}),
+          };
+          break;
+        case EventType.TOOL_CALL_ARGS:
+          yield {
+            type: EventType.TOOL_CALL_ARGS,
+            toolCallId: chunk.toolCallId,
+            delta: chunk.delta,
+          };
+          break;
+        case EventType.TOOL_CALL_END:
+          yield { type: EventType.TOOL_CALL_END, toolCallId: chunk.toolCallId };
+          break;
+        case EventType.TOOL_CALL_RESULT:
+          phase = "results";
+          afterToolCall = true;
+          yield textOnlyToolResult({
+            type: EventType.TOOL_CALL_RESULT,
+            messageId: chunk.messageId,
+            toolCallId: chunk.toolCallId,
+            role: "tool",
+            content: chunk.content,
+          } as BaseEvent);
+          break;
+        case EventType.RUN_ERROR:
+          yield { type: EventType.RUN_ERROR, message: chunk.message };
+          return;
+        case EventType.RUN_FINISHED:
+          // The loop owns the lifecycle terminal event. When the step limit, not
+          // the model, ends a run, the note comes before the final event.
+          if (options.stepLimitNote && phase === "results" && steps >= options.maxSteps)
+            yield {
+              type: EventType.TEXT_MESSAGE_CHUNK,
+              messageId: randomUUID(),
+              role: "assistant",
+              delta: options.stepLimitNote,
+            };
+          break;
+        default:
+          // STEP_*, STATE_*, REASONING_*, MESSAGES_SNAPSHOT, CUSTOM, RAW: not
+          // consumed by this app (no state sync, no reasoning UI).
+          break;
+      }
+    }
+  } finally {
+    signal.removeEventListener("abort", onAbort);
   }
-  if (!isContentPartArray(parts)) return event;
-  const text = parts.flatMap((part) => (part.type === "text" ? [part.content] : []));
-  return { ...event, content: text.join("\n") } as BaseEvent;
+  if (!signal.aborted)
+    yield { type: EventType.RUN_FINISHED, threadId: input.threadId, runId: input.runId };
 }
 
 /**
- * maxIterations ends the loop after the last allowed tool step without a final model reply.
- * When a run ends that way, add a short assistant message so it does not stop silently.
+ * maxIterations ends the loop after the last allowed tool step without a final
+ * model reply. When a run ends that way, add a short assistant note so it does
+ * not stop silently. The runner applies this inside the event stream; the
+ * exported transform stays for the Observable pipeline tests.
  */
 export function reportStepLimit(events: Observable<BaseEvent>, maxSteps: number, note: string) {
   let steps = 0;
@@ -218,25 +250,65 @@ export function reportStepLimit(events: Observable<BaseEvent>, maxSteps: number,
   );
 }
 
-// ponytail: the TanStack converter in @copilotkit/runtime 1.70.1 uses one message ID for the
-// whole run. Remove this when it starts a new ID for each step, like the classic mode does.
-// Text after a tool call gets a new message ID, so each step's text is a separate message.
-function splitTextAtToolCalls(events: Observable<BaseEvent>) {
-  let messageId: string | undefined;
-  let afterToolCall = false;
-  return events.pipe(
-    map((event) => {
-      if (event.type === EventType.TEXT_MESSAGE_CHUNK) {
-        if (!messageId || afterToolCall) messageId = randomUUID();
-        afterToolCall = false;
-        return { ...event, messageId };
-      }
-      if (event.type === EventType.TOOL_CALL_START) {
-        afterToolCall = true;
-        return messageId ? { ...event, parentMessageId: messageId } : event;
-      }
-      if (event.type === EventType.TOOL_CALL_RESULT) afterToolCall = true;
-      return event;
-    }),
-  );
+/**
+ * A tool can return TanStack content parts, e.g. text plus a screenshot. Inside the run
+ * the adapters send them to the model as multimodal tool results. The AG-UI result event
+ * would carry the same parts JSON-encoded, image data included, into the stored thread,
+ * and later turns replay that history as plain text. Keep only the text parts there.
+ */
+export function textOnlyToolResult(event: BaseEvent): BaseEvent {
+  if (event.type !== EventType.TOOL_CALL_RESULT) return event;
+  const content = (event as { content?: unknown }).content;
+  if (typeof content !== "string" || !content.startsWith("[")) return event;
+  let parts: unknown;
+  try {
+    parts = JSON.parse(content);
+  } catch {
+    return event;
+  }
+  if (!isContentPartArray(parts)) return event;
+  const text = parts.flatMap((part) => (part.type === "text" ? [part.content] : []));
+  return { ...event, content: text.join("\n") } as BaseEvent;
+}
+
+/** The agent loop, formerly BuiltInAgent's tanstack factory. Same event semantics. */
+export function tanstackAgent(options: {
+  model: string;
+  maxSteps: number;
+  tools: ToolDef[];
+  prompt: string;
+  /** Checked between model turns, after the current turn's tools have settled. */
+  shouldContinue?: () => boolean;
+  /** Said when the step limit, not the model, ends a run; otherwise the reply just stops. */
+  stepLimitNote?: string;
+}) {
+  let active: AbortController | undefined;
+  return {
+    abortRun() {
+      active?.abort();
+    },
+    run(input: RunInput): Observable<BaseEvent> {
+      const controller = new AbortController();
+      active = controller;
+      return new Observable<BaseEvent>((subscriber) => {
+        void (async () => {
+          try {
+            for await (const event of runEvents(input, controller.signal, options)) {
+              if (subscriber.closed) {
+                controller.abort();
+                return;
+              }
+              subscriber.next(event);
+            }
+            subscriber.complete();
+          } catch (error) {
+            // BuiltInAgent's observable errors on model failure: the run
+            // surfaces the error through the error channel, not RUN_ERROR.
+            subscriber.error(error);
+          }
+        })();
+        return () => controller.abort();
+      });
+    },
+  };
 }

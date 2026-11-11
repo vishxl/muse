@@ -1,6 +1,6 @@
-import { defineTool } from "@copilotkit/runtime/v2";
 import { z } from "zod";
 import { type JevToolResult, jevOptionSchema } from "../../../../packages/domain/src/jev.ts";
+import { defineTool } from "../seams.ts";
 import type { JevService } from "./service.ts";
 
 const optionInput = jevOptionSchema
@@ -40,7 +40,8 @@ export function presentChoicesTool(
     description:
       "Present prepared clarification buttons or a sourced comparison after reading evidence. For choices based on a read email, include its mailThreadId; generic choices need no mail. Give 1–12 factual options for a new panel. Each comparison option needs at least one detail; its label, source titles, and details must be exact excerpts from the read source page text. To refine an earlier panel, supply refinementPanelId and leave options empty; the server reuses the full original candidate set. This only asks the user for a preference and performs no external action.",
     parameters: presentChoicesParameters,
-    execute: async (input): Promise<JevToolResult> => {
+    execute: async (raw): Promise<JevToolResult> => {
+      const input = presentChoicesParameters.parse(raw);
       try {
         signal.throwIfAborted();
         if (

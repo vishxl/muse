@@ -4,31 +4,28 @@
  * the same way the client's useThreads hook does. Saves output to
  * artifacts/e2e-threads-demo.json.
  */
+
+import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const dataDir = await mkdtemp(join(tmpdir(), "openmuse-e2e-"));
 const port = 8787;
 
-const child = spawn(
-  "pnpm",
-  ["exec", "tsx", "apps/server/src/index.ts"],
-  {
-    cwd: "/Users/vishal/personal_agent/openmuse",
-    env: {
-      ...process.env,
-      PATH: `${process.env.HOME}/.nvm/versions/node/v24.21.0/bin:${process.env.PATH}`,
-      DATA_DIR: dataDir,
-      PORT: String(port),
-      MODE: "sample",
-      AGENT_BACKEND: "sample",
-    },
-    stdio: ["ignore", "pipe", "pipe"],
+const child = spawn("pnpm", ["exec", "tsx", "apps/server/src/index.ts"], {
+  cwd: "/Users/vishal/personal_agent/openmuse",
+  env: {
+    ...process.env,
+    PATH: `${process.env.HOME}/.nvm/versions/node/v24.21.0/bin:${process.env.PATH}`,
+    DATA_DIR: dataDir,
+    PORT: String(port),
+    MODE: "sample",
+    AGENT_BACKEND: "sample",
   },
-);
+  stdio: ["ignore", "pipe", "pipe"],
+});
 const serverOutput: string[] = [];
 child.stdout.on("data", (chunk) => serverOutput.push(chunk.toString()));
 child.stderr.on("data", (chunk) => serverOutput.push(chunk.toString()));
@@ -89,9 +86,13 @@ await call("main-thread (provision)", "/api/main-thread", { ...h() });
 await call("main-thread (re-open)", "/api/main-thread", { ...h() });
 
 await call("threads list (empty)", "/api/copilotkit/threads?agentId=default", { ...h() });
-await call("threads list (forged userId)", "/api/copilotkit/threads?agentId=default&userId=forged", {
-  ...h(),
-});
+await call(
+  "threads list (forged userId)",
+  "/api/copilotkit/threads?agentId=default&userId=forged",
+  {
+    ...h(),
+  },
+);
 
 const main = await call("main-thread id", "/api/main-thread", { ...h() });
 const mainId = (main.body as { threadId: string }).threadId;
@@ -106,9 +107,13 @@ await call("archive", `/api/copilotkit/threads/${mainId}/archive`, {
   ...h({ agentId: "default" }),
 });
 await call("list (after archive)", "/api/copilotkit/threads?agentId=default", { ...h() });
-await call("list (includeArchived)", "/api/copilotkit/threads?agentId=default&includeArchived=true", {
-  ...h(),
-});
+await call(
+  "list (includeArchived)",
+  "/api/copilotkit/threads?agentId=default&includeArchived=true",
+  {
+    ...h(),
+  },
+);
 await call("unarchive (PATCH archived:false)", `/api/copilotkit/threads/${mainId}`, {
   method: "PATCH",
   ...h({ archived: false }),

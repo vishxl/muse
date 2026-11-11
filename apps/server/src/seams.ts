@@ -73,6 +73,11 @@ export interface ToolDef {
   execute(args: unknown): Promise<unknown>;
 }
 
+/** Local `defineTool`: identity — the object literal is the tool (handover §G.3). */
+export function defineTool(tool: ToolDef): ToolDef {
+  return tool;
+}
+
 export interface ToolRegistry {
   tools(ctx: ToolContext): ToolDef[];
 }

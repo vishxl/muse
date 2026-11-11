@@ -2,7 +2,6 @@ import "../config.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { AbstractAgent } from "@ag-ui/client";
 import { type BaseEvent, EventType, type RunAgentInput } from "@ag-ui/core";
-import { defineTool } from "@copilotkit/runtime/v2";
 import { Observable } from "rxjs";
 import { z } from "zod";
 import {
@@ -17,6 +16,7 @@ import type { Config } from "../config.ts";
 import { createJevAdapter, type JevAdapter } from "../jev/adapter.ts";
 import { JevService } from "../jev/service.ts";
 import { presentChoicesTool } from "../jev/tools.ts";
+import { defineTool } from "../seams.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
 import type { AgentService } from "./service.ts";
 import { tanstackAgent } from "./tanstack-agent.ts";
@@ -269,7 +269,8 @@ export class ConversationAgent extends AbstractAgent {
               name: "search_web",
               description: searchDescription,
               parameters: searchInputSchema,
-              execute: async (args) => {
+              execute: async (raw) => {
+                const args = searchInputSchema.parse(raw);
                 try {
                   return await this.service.search.search(
                     this.owner,
