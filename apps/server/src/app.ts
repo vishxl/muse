@@ -17,7 +17,7 @@ import { createAuth } from "./auth.ts";
 import { BrowserService } from "./browser.ts";
 import { ComputerService, type DockerRunner, resolveComputerDeployment } from "./computer.ts";
 import { computerRoutes } from "./computer-routes.ts";
-import { assertApiDeploymentConfig, type Config } from "./config.ts";
+import type { Config } from "./config.ts";
 import type { Store } from "./db.ts";
 import { agentRoutes } from "./engine/routes.ts";
 import { AgentService } from "./engine/service.ts";
@@ -25,6 +25,7 @@ import { AppError } from "./errors.ts";
 import { Files } from "./files.ts";
 import { GoogleAuth } from "./google-auth.ts";
 import { rateLimit } from "./rate-limit.ts";
+import { NativeThreadStore } from "./threads.ts";
 import { WorkspaceService } from "./workspace.ts";
 
 export async function createApp(
@@ -32,7 +33,6 @@ export async function createApp(
   config: Config,
   options: { docker?: DockerRunner } = {},
 ) {
-  assertApiDeploymentConfig(config);
   await resolveComputerDeployment(config);
   const auth = await createAuth(db, config),
     files = new Files(db, config, auth),
@@ -48,7 +48,8 @@ export async function createApp(
   const browser = new BrowserService(db, config, auth, files);
   const computer = new ComputerService(db, config, options.docker);
   const agent = new AgentService(db, config, workspace, files, actions, browser, computer);
-  const intelligence = new CopilotKitIntelligence({ apiKey: config.intelligenceApiKey });
+  const threads = new NativeThreadStore(db);
+  const intelligence = new CopilotKitIntelligence({ apiKey: config.intelligenceApiKey ?? "" });
   const runtime = makeRuntime(config, agent, auth, intelligence);
   const app = new Hono<{ Variables: { owner: string } }>();
   const origins = new Set([...config.allowedOrigins, new URL(config.publicUrl).origin]);
@@ -223,19 +224,43 @@ export async function createApp(
     });
     const main = await db.get<{ threadId: string }>(owner, "conversation-settings", "main");
     if (!main) throw new AppError("Main conversation could not be loaded", 503);
-    try {
-      await intelligence.getOrCreateThread({
-        threadId: main.threadId,
-        userId: owner,
-        agentId: "default",
-      });
-    } catch {
-      throw new AppError(
-        "Main conversation is unavailable. Check the Rich Threads connection and try again.",
-        502,
-      );
-    }
+    await threads.getOrCreate({ threadId: main.threadId, owner });
     return c.json({ threadId: main.threadId, existing: true });
+  });
+  // Native thread CRUD (the client's useThreads wire protocol). Run/chat
+  // streaming still routes through the CopilotKit runtime until step 3.
+  app.get("/api/copilotkit/threads", async (c) => {
+    const page = await threads.list({
+      owner: c.get("owner"),
+      includeArchived: c.req.query("includeArchived") === "true",
+      limit: c.req.query("limit") ? Number(c.req.query("limit")) : undefined,
+      cursor: c.req.query("cursor"),
+    });
+    return c.json({ threads: page.items, nextCursor: page.cursor ?? null, joinCode: "" });
+  });
+  app.patch("/api/copilotkit/threads/:id", async (c) => {
+    const body = z
+      .object({ name: z.string().optional(), archived: z.boolean().optional() })
+      .parse(await c.req.json());
+    if (body.name !== undefined) await threads.rename(c.get("owner"), c.req.param("id"), body.name);
+    if (body.archived !== undefined)
+      await threads.setArchived(c.get("owner"), c.req.param("id"), body.archived);
+    return c.json({ ok: true });
+  });
+  app.post("/api/copilotkit/threads/:id/archive", async (c) => {
+    await threads.setArchived(c.get("owner"), c.req.param("id"), true);
+    return c.json({ ok: true });
+  });
+  app.post("/api/copilotkit/threads/:id/unarchive", async (c) => {
+    await threads.setArchived(c.get("owner"), c.req.param("id"), false);
+    return c.json({ ok: true });
+  });
+  app.delete("/api/copilotkit/threads/:id", async (c) => {
+    await threads.remove(c.get("owner"), c.req.param("id"));
+    return c.json({ ok: true });
+  });
+  app.get("/api/copilotkit/threads/:id/messages", async (c) => {
+    return c.json({ messages: await threads.messages(c.get("owner"), c.req.param("id")) });
   });
   app.get("/api/conversation", async (c) =>
     c.json((await db.get(c.get("owner"), "conversations", "default")) ?? { messages: [] }),

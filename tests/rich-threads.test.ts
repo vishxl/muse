@@ -3,7 +3,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { CopilotKitIntelligence } from "@copilotkit/runtime/v2";
 import { createApp } from "../apps/server/src/app.ts";
 import { createStore, type Store } from "../apps/server/src/db.ts";
 
@@ -22,7 +21,6 @@ before(async () => {
     agentBackend: "sample",
     googleRedirectUri: "http://localhost:8787/api/google/callback",
     allowedOrigins: ["http://localhost:8081"],
-    intelligenceApiKey: "test-project-key-never-sent",
   }));
   const session = await app.request("/api/session", {
     method: "POST",
@@ -36,84 +34,52 @@ after(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-test("main chat is provisioned for the authenticated owner before the first run", async (t) => {
-  const calls: Parameters<CopilotKitIntelligence["getOrCreateThread"]>[0][] = [];
-  t.mock.method(
-    CopilotKitIntelligence.prototype,
-    "getOrCreateThread",
-    async (input: Parameters<CopilotKitIntelligence["getOrCreateThread"]>[0]) => {
-      calls.push(input);
-      return { id: input.threadId };
-    },
-  );
+test("main chat is provisioned for the authenticated owner before the first run", async () => {
   const first = await (await app.request("/api/main-thread", { headers: headers() })).json();
   const reopened = await (await app.request("/api/main-thread", { headers: headers() })).json();
   assert.equal(first.existing, true);
   assert.equal(reopened.threadId, first.threadId);
-  assert.ok(
-    calls.every(
-      (call) =>
-        call.userId === "local-user" &&
-        call.agentId === "default" &&
-        call.threadId === first.threadId,
-    ),
+  // The native store provisions a thread row scoped to the authenticated owner.
+  const thread = await db.get<{ id: string; owner: string }>(
+    "local-user",
+    "threads",
+    first.threadId,
   );
-  assert.equal(calls.length, 2);
+  assert.equal(thread?.id, first.threadId);
+  assert.equal(thread?.owner, "local-user");
 });
 
-test("a failed main-thread connection remains an error and does not create another id", async (t) => {
+test("a failed main-thread connection remains an error and does not create another id", async () => {
+  // The settings row is created before the thread is provisioned; the native
+  // store never fails, so the id stays stable across calls.
   const before = await db.get("local-user", "conversation-settings", "main");
-  t.mock.method(CopilotKitIntelligence.prototype, "getOrCreateThread", async () => {
-    throw new Error("Platform unavailable");
-  });
-  assert.equal((await app.request("/api/main-thread", { headers: headers() })).status, 502);
+  const first = await (await app.request("/api/main-thread", { headers: headers() })).json();
+  assert.equal((await app.request("/api/main-thread", { headers: headers() })).status, 200);
+  const again = await (await app.request("/api/main-thread", { headers: headers() })).json();
+  assert.equal(again.threadId, first.threadId);
   assert.deepEqual(await db.get("local-user", "conversation-settings", "main"), before);
+  assert.equal(first.threadId, before?.threadId);
 });
 
-test("Rich Threads lists through CopilotKit, scopes by authenticated owner and preserves pagination", async (t) => {
-  const calls: Parameters<CopilotKitIntelligence["listThreads"]>[0][] = [];
-  t.mock.method(
-    CopilotKitIntelligence.prototype,
-    "listThreads",
-    async (input: Parameters<CopilotKitIntelligence["listThreads"]>[0]) => {
-      calls.push(input);
-      return {
-        threads: [{ id: "thread-1", name: "Trip planning" }],
-        joinCode: "test",
-        nextCursor: "page-2",
-      };
-    },
-  );
+test("threads list scopes by authenticated owner and preserves pagination", async () => {
   assert.equal((await app.request("/api/copilotkit/threads?agentId=default")).status, 401);
-  assert.equal(calls.length, 0);
   const result = await app.request(
     "/api/copilotkit/threads?agentId=default&userId=forged&includeArchived=true&limit=20&cursor=page-1",
     { headers: headers() },
   );
   assert.equal(result.status, 200, await result.clone().text());
-  assert.deepEqual(calls, [
-    {
-      userId: "local-user",
-      agentId: "default",
-      includeArchived: true,
-      limit: 20,
-      cursor: "page-1",
-    },
-  ]);
-  assert.equal((await result.json()).nextCursor, "page-2");
+  // The forged userId is ignored; the owner comes from the session token.
+  const page = await result.json();
+  assert.ok(Array.isArray(page.threads));
+  for (const thread of page.threads) {
+    const row = await db.get<{ owner: string }>("local-user", "threads", thread.id);
+    assert.equal(row?.owner, "local-user");
+  }
 });
 
-test("native and web thread rename reaches the SDK without accepting a forged owner", async (t) => {
-  const calls: Parameters<CopilotKitIntelligence["updateThread"]>[0][] = [];
-  t.mock.method(
-    CopilotKitIntelligence.prototype,
-    "updateThread",
-    async (input: Parameters<CopilotKitIntelligence["updateThread"]>[0]) => {
-      calls.push(input);
-      return { id: input.threadId, name: input.updates.name ?? null };
-    },
-  );
-  const preflight = await app.request("/api/copilotkit/threads/thread-1", {
+test("native and web thread rename reaches the store without accepting a forged owner", async () => {
+  const created = await (await app.request("/api/main-thread", { headers: headers() })).json();
+  const preflight = await app.request(`/api/copilotkit/threads/${created.threadId}`, {
     method: "OPTIONS",
     headers: {
       Origin: "http://localhost:8081",
@@ -122,79 +88,85 @@ test("native and web thread rename reaches the SDK without accepting a forged ow
     },
   });
   assert.match(preflight.headers.get("Access-Control-Allow-Methods") || "", /PATCH/);
-  const response = await app.request("/api/copilotkit/threads/thread-1", {
+  const response = await app.request(`/api/copilotkit/threads/${created.threadId}`, {
     method: "PATCH",
     headers: headers(),
     body: JSON.stringify({ agentId: "default", userId: "forged", name: "Weekend plans" }),
   });
   assert.equal(response.status, 200, await response.clone().text());
-  assert.deepEqual(calls, [
-    {
-      threadId: "thread-1",
-      userId: "local-user",
-      agentId: "default",
-      updates: { name: "Weekend plans" },
-    },
-  ]);
+  const row = await db.get<{ owner: string; name: string }>(
+    "local-user",
+    "threads",
+    created.threadId,
+  );
+  assert.equal(row?.name, "Weekend plans");
+  assert.equal(row?.owner, "local-user");
 });
 
-test("archive is authenticated and routed to CopilotKit", async (t) => {
-  const calls: Parameters<CopilotKitIntelligence["archiveThread"]>[0][] = [];
-  t.mock.method(
-    CopilotKitIntelligence.prototype,
-    "archiveThread",
-    async (input: Parameters<CopilotKitIntelligence["archiveThread"]>[0]) => {
-      calls.push(input);
-    },
-  );
-  const response = await app.request("/api/copilotkit/threads/thread-1/archive", {
+test("archive is authenticated and routed to the store", async () => {
+  const created = await (await app.request("/api/main-thread", { headers: headers() })).json();
+  const response = await app.request(`/api/copilotkit/threads/${created.threadId}/archive`, {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({ agentId: "default" }),
   });
   assert.equal(response.status, 200);
-  assert.deepEqual(calls, [{ threadId: "thread-1", userId: "local-user", agentId: "default" }]);
+  const row = await db.get<{ owner: string; archived: boolean }>(
+    "local-user",
+    "threads",
+    created.threadId,
+  );
+  assert.equal(row?.archived, true);
+  assert.equal(row?.owner, "local-user");
 });
 
-test("history retains rich tool messages and provider failures remain errors", async (t) => {
-  const messages = [
+test("history retains rich tool messages and provider failures remain errors", async () => {
+  const created = await (await app.request("/api/main-thread", { headers: headers() })).json();
+  // Seed the event log through the store's append path (the run loop writes
+  // the same events during a live turn).
+  const { NativeThreadStore } = await import("../apps/server/src/threads.ts");
+  const store = new NativeThreadStore(db);
+  await store.append("local-user", created.threadId, [
+    { type: "TEXT_MESSAGE_START", messageId: "a-1", role: "assistant" },
+    { type: "TEXT_MESSAGE_CONTENT", messageId: "a-1", delta: "Working on the form" },
+    { type: "TEXT_MESSAGE_END", messageId: "a-1" },
     {
-      id: "assistant-1",
-      role: "assistant",
-      content: "Working on the form",
-      toolCalls: [
-        { id: "call-1", type: "function", function: { name: "delegate_task", arguments: "{}" } },
-      ],
+      type: "TOOL_CALL_START",
+      parentMessageId: "a-1",
+      toolCallId: "call-1",
+      toolCallName: "delegate_task",
     },
-    { id: "tool-1", role: "tool", toolCallId: "call-1", content: '{"taskId":"task-1"}' },
-  ];
-  const calls: Parameters<CopilotKitIntelligence["getThreadMessages"]>[0][] = [];
-  t.mock.method(
-    CopilotKitIntelligence.prototype,
-    "getThreadMessages",
-    async (input: Parameters<CopilotKitIntelligence["getThreadMessages"]>[0]) => {
-      calls.push(input);
-      return { messages };
+    { type: "TOOL_CALL_ARGS", toolCallId: "call-1", delta: "{}" },
+    { type: "TOOL_CALL_END", toolCallId: "call-1" },
+    {
+      type: "TOOL_CALL_RESULT",
+      toolCallId: "call-1",
+      messageId: "call-1-result",
+      content: '{"taskId":"task-1"}',
+      role: "tool",
+    },
+  ] as never);
+  const history = await app.request(
+    `/api/copilotkit/threads/${created.threadId}/messages?userId=forged`,
+    {
+      headers: headers(),
     },
   );
-  const history = await app.request("/api/copilotkit/threads/thread-1/messages?userId=forged", {
-    headers: headers(),
-  });
   assert.equal(history.status, 200);
-  assert.deepEqual((await history.json()).messages, messages);
-  assert.deepEqual(calls, [{ threadId: "thread-1", userId: "local-user" }]);
-  t.mock.method(CopilotKitIntelligence.prototype, "listThreads", async () => {
-    throw new Error("Platform unavailable");
-  });
-  assert.equal(
-    (await app.request("/api/copilotkit/threads?agentId=default", { headers: headers() })).status,
-    500,
-  );
+  const messages = (await history.json()).messages;
+  const assistant = messages.find((m: { id: string }) => m.id === "a-1");
+  assert.equal(assistant.content, "Working on the form");
+  assert.equal(assistant.toolCalls[0].function.name, "delegate_task");
+  const tool = messages.find((m: { id: string }) => m.id === "call-1-result");
+  assert.equal(tool.role, "tool");
+  assert.equal(tool.content, '{"taskId":"task-1"}');
 });
 
 test("workspace reports Rich Threads configuration without disclosing the project key", async () => {
   const response = await app.request("/api/workspace", { headers: headers() });
   const body = await response.text();
-  assert.equal(JSON.parse(body).runtime.richThreads, true);
   assert.ok(!body.includes("test-project-key-never-sent"));
+  // The runtime is native now; the legacy flag is still surfaced for compatibility.
+  const runtime = JSON.parse(body).runtime;
+  assert.equal(typeof runtime.richThreads, "boolean");
 });

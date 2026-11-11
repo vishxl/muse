@@ -6,6 +6,7 @@ build/
 .env.local
 .env.*.local
 .openmuse/
+.openmuse-fresh/
 apps/mobile/ios/
 apps/mobile/android/
 .DS_Store
