@@ -41,3 +41,36 @@ export async function createSession(
   );
   return payload;
 }
+
+/** Thread list over the native REST routes (the `useThreads` replacement). */
+export class RestThreadListClient {
+  constructor(private readonly api: MuseApi) {}
+  async list(o: {
+    owner?: string;
+    includeArchived?: boolean;
+    limit?: number;
+    cursor?: string;
+  }): Promise<{ threads: ThreadSummary[]; nextCursor?: string | null }> {
+    const params = new URLSearchParams();
+    if (o.includeArchived) params.set("includeArchived", "true");
+    if (o.limit) params.set("limit", String(o.limit));
+    if (o.cursor) params.set("cursor", o.cursor);
+    return this.api.request<{ threads: ThreadSummary[]; nextCursor?: string | null }>(
+      `/api/copilotkit/threads?${params.toString()}`,
+    );
+  }
+  async rename(id: string, name: string) {
+    await this.api.request(`/api/copilotkit/threads/${id}`, { name }, "PATCH");
+  }
+  async archive(id: string) {
+    await this.api.request(`/api/copilotkit/threads/${id}/archive`, {}, "POST");
+  }
+  async restore(id: string) {
+    await this.api.request(`/api/copilotkit/threads/${id}`, { archived: false }, "PATCH");
+  }
+}
+export interface ThreadSummary {
+  id: string;
+  name?: string | null;
+  archived?: boolean;
+}

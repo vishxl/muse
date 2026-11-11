@@ -1,4 +1,3 @@
-import { useThreads } from "@copilotkit/react-native/headless";
 import {
   Archive,
   CalendarDays,
@@ -11,6 +10,7 @@ import {
 } from "lucide-react-native";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { RestThreadListClient, type ThreadSummary } from "./api";
 import { Button, colors, ErrorNotice, Field, LinkRow, Sheet, s } from "./ui";
 import { useWorkspace } from "./workspace";
 
@@ -99,6 +99,73 @@ export function useMuseThread() {
   if (!context) throw new Error("Threads provider is unavailable");
   return context;
 }
+/** The thread list, replacing the hosted `useThreads` hook. */
+function useThreadList(enabled: boolean) {
+  const { api } = useWorkspace();
+  const client = new RestThreadListClient(api);
+  const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [isLoading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fetchMoreError, setFetchMoreError] = useState<string | null>(null);
+  const [isMutating, setMutating] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    setLoading(true);
+    setError(null);
+    void client
+      .list({ includeArchived: true, limit: 20 })
+      .then((page) => {
+        if (!active) return;
+        setThreads(page.threads);
+        setCursor(page.nextCursor ?? null);
+        setLoading(false);
+      })
+      .catch((e) => {
+        if (active) {
+          setError(e instanceof Error ? e.message : String(e));
+          setLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, enabled, attempt]);
+  async function fetchMore() {
+    if (cursor === null || isLoading) return;
+    setFetchMoreError(null);
+    try {
+      const page = await client.list({ includeArchived: true, limit: 20, cursor });
+      setThreads((items) => [...items, ...page.threads]);
+      setCursor(page.nextCursor ?? null);
+    } catch (e) {
+      setFetchMoreError(e instanceof Error ? e.message : String(e));
+    }
+  }
+  async function mutate(action: () => Promise<void>) {
+    setMutating(true);
+    try {
+      await action();
+      setAttempt((n) => n + 1);
+    } finally {
+      setMutating(false);
+    }
+  }
+  return {
+    threads,
+    isLoading,
+    error,
+    fetchMoreError,
+    hasMoreThreads: cursor !== null,
+    isMutating,
+    refetchThreads: () => setAttempt((n) => n + 1),
+    fetchMore,
+    mutate,
+    client,
+  };
+}
 export function ThreadsSheet({ onClose }: { onClose: () => void }) {
   const {
     enabled,
@@ -112,7 +179,7 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
     start,
   } = useMuseThread();
   const { workspace, open, navigate, refresh } = useWorkspace();
-  const threads = useThreads({ agentId: "default", enabled, includeArchived: true, limit: 20 });
+  const threads = useThreadList(enabled);
   const [editing, setEditing] = useState<string>();
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -121,6 +188,7 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
     setError("");
     try {
       await action();
+      threads.refetchThreads();
       setEditing(undefined);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -174,7 +242,7 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
               </Button>
             </View>
             {threads.isLoading && <ActivityIndicator color={colors.blueDark} />}
-            <ErrorNotice error={error || threads.error?.message} />
+            <ErrorNotice error={error || threads.error || ""} />
             {threads.error && (
               <Button small onPress={threads.refetchThreads}>
                 Retry conversations
@@ -234,7 +302,7 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
                       disabled={threads.isMutating || (editing === thread.id && !name.trim())}
                       onPress={() => {
                         if (editing === thread.id)
-                          void mutate(() => threads.renameThread(thread.id, name.trim()));
+                          void mutate(() => threads.client.rename(thread.id, name.trim()));
                         else {
                           setEditing(thread.id);
                           setName(thread.name || "");
@@ -250,8 +318,8 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
                       onPress={() =>
                         void mutate(() =>
                           thread.archived
-                            ? threads.unarchiveThread(thread.id)
-                            : threads.archiveThread(thread.id),
+                            ? threads.client.restore(thread.id)
+                            : threads.client.archive(thread.id),
                         )
                       }
                     >
@@ -271,9 +339,9 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
                     : "Keep a separate topic here. Your main chat is always available."}
                 </Text>
               )}
-            <ErrorNotice error={threads.fetchMoreError?.message} />
+            <ErrorNotice error={threads.fetchMoreError ?? ""} />
             {threads.hasMoreThreads && (
-              <Button small busy={threads.isFetchingMoreThreads} onPress={threads.fetchMoreThreads}>
+              <Button small busy={threads.isMutating} onPress={threads.fetchMore}>
                 Load more conversations
               </Button>
             )}
