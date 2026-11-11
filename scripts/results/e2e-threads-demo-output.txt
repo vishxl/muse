@@ -1,0 +1,32 @@
+ok 200 main-thread (provision)
+   {"threadId":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","existing":true}
+ok 200 main-thread (re-open)
+   {"threadId":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","existing":true}
+ok 200 threads list (empty)
+   {"threads":[{"id":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","name":null,"archived":false,"createdAt":"2026-11-11T06:15:41.1
+ok 200 threads list (forged userId)
+   {"threads":[{"id":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","name":null,"archived":false,"createdAt":"2026-11-11T06:15:41.1
+ok 200 main-thread id
+   {"threadId":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","existing":true}
+ok 200 rename
+   {"ok":true}
+ok 200 list (after rename)
+   {"threads":[{"id":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","name":"Trip planning","archived":false,"createdAt":"2026-11-11
+ok 200 archive
+   {"ok":true}
+ok 200 list (after archive)
+   {"threads":[],"nextCursor":null,"joinCode":""}
+ok 200 list (includeArchived)
+   {"threads":[{"id":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","name":"Trip planning","archived":true,"createdAt":"2026-11-11T
+ok 200 unarchive (PATCH archived:false)
+   {"ok":true}
+ok 200 messages (empty)
+   {"messages":[]}
+!! 401 unauthenticated list
+   {"error":"Sign in to OpenMuse"}
+ok 200 main-thread (delete)
+   {"ok":true}
+ok 200 list (after delete)
+   {"threads":[],"nextCursor":null,"joinCode":""}
+
+[exited with code 0]
