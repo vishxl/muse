@@ -37,9 +37,12 @@ export type ToolCardRegistry = Record<
 // Client: replaces useThreads.
 // Callers: threads.tsx:115.
 export interface ThreadListClient {
-  list(o: { owner: string; includeArchived?: boolean; limit?: number; cursor?: string }): Promise<
-    Page<Thread>
-  >;
+  list(o: {
+    owner: string;
+    includeArchived?: boolean;
+    limit?: number;
+    cursor?: string;
+  }): Promise<Page<Thread>>;
   rename(id: string, name: string): Promise<void>;
   archive(id: string): Promise<void>;
   restore(id: string): Promise<void>;
