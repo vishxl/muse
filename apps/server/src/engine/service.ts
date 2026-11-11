@@ -66,6 +66,7 @@ export class AgentService {
     this.search = new SearchService(db);
     this.worker = new TaskWorker(db, (owner, task, context) => this.execute(owner, task, context), {
       settled: (owner, task) => this.publishOutcome(owner, task),
+      maxParallel: config.agentMaxParallel ?? 3,
     });
   }
   start() {
@@ -305,6 +306,10 @@ export class AgentService {
     );
     if (!updated) throw new AppError("Task changed; refresh and try again", 409);
     this.worker.abort(id);
+    // Pause/cancel of a parent cascades to its delegated sub-agents.
+    if (action === "cancel" || action === "pause")
+      for (const child of await this.subtasksOf(owner, id))
+        await this.control(owner, child.id, action).catch(() => {});
     if (task.kind === "monitor")
       await this.db.compareAndSwap(
         owner,
@@ -722,6 +727,49 @@ export class AgentService {
       { status: "accepted", taskId: task.id },
     );
     return this.db.get<Idea>(owner, "ideas", id);
+  }
+  async subtasksOf(owner: string, parentId: string) {
+    return this.db.listByParentId<AgentTask>(owner, "tasks", parentId);
+  }
+  /** Real child tasks run by the same worker pool: isolated contexts, own leases and events. */
+  async createSubtasks(
+    owner: string,
+    parent: AgentTask,
+    specs: { title: string; prompt: string }[],
+  ) {
+    if ((this.config.agentMaxParallel ?? 3) < 2)
+      throw new AppError("Sub-agents need AGENT_MAX_PARALLEL of at least 2", 409);
+    const existing = await this.subtasksOf(owner, parent.id);
+    const created: AgentTask[] = [];
+    for (const spec of specs.slice(0, Math.max(0, 6 - existing.length))) {
+      const task = await this.createTask(owner, { title: spec.title, prompt: spec.prompt });
+      const saved = await this.db.compareAndSwap<AgentTask>(
+        owner,
+        "tasks",
+        task.id,
+        {},
+        {
+          plan: [{ id: "0", title: spec.title, status: "pending" as const }],
+          state: { ...task.state, parentId: parent.id },
+        },
+      );
+      created.push(saved ?? task);
+    }
+    if (created.length) {
+      await this.db.compareAndSwap(
+        owner,
+        "tasks",
+        parent.id,
+        {},
+        {
+          state: {
+            ...parent.state,
+            subtaskIds: [...existing.map((t) => t.id), ...created.map((t) => t.id)],
+          },
+        },
+      );
+    }
+    return [...existing, ...created];
   }
   async notify(owner: string, title: string, body: string, taskId?: string, key?: string) {
     const value: AgentNotification = {

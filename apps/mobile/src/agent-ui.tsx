@@ -282,6 +282,8 @@ export function TaskDetail({ taskId }: { taskId: string }) {
   const [showFieldJson, setShowFieldJson] = useState(false);
   const [fields, setFields] = useState<Record<string, string | boolean>>({});
   const task = data?.tasks.find((item) => item.id === taskId) || detail?.task;
+  // Delegated sub-agents live as sibling tasks naming this task as parent.
+  const subtasks = data?.tasks.filter((item) => item.state.parentId === taskId) || [];
   const milestone = data?.goals
     .find((goal) => goal.id === task?.goalId)
     ?.milestones.find((item) => item.id === task?.milestoneId);
@@ -530,6 +532,27 @@ export function TaskDetail({ taskId }: { taskId: string }) {
                     </Text>
                   </View>
                 </View>
+              ))}
+            </Card>
+          )}
+          {!!subtasks.length && (
+            <Card style={{ gap: 12 }}>
+              <Text style={s.heading}>Sub-agents</Text>
+              <Text style={s.small}>
+                Delegated work running in parallel with isolated contexts.
+              </Text>
+              {subtasks.map((subtask) => (
+                <LinkRow
+                  key={subtask.id}
+                  title={subtask.title}
+                  detail={
+                    subtask.error
+                      ? `${statusLabel(subtask.status)} · ${subtask.error}`
+                      : statusLabel(subtask.status)
+                  }
+                  icon={Users}
+                  onPress={() => open({ type: "task", taskId: subtask.id })}
+                />
               ))}
             </Card>
           )}

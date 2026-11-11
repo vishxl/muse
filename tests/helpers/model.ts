@@ -8,7 +8,7 @@ type ModelCall = { name: string; arguments: object };
 // Serve the provider protocol, leaving tool execution and AG-UI event emission to the real SDK.
 export async function modelFixture(
   t: TestContext,
-  reply: (index: number) => ModelCall | undefined | Promise<ModelCall | undefined>,
+  reply: (index: number, body: string) => ModelCall | undefined | Promise<ModelCall | undefined>,
   options: {
     errorStatus?: (index: number) => number | undefined;
     dropAfterStart?: (index: number) => boolean;
@@ -104,7 +104,7 @@ export async function modelFixture(
       response.end("data: [DONE]\n\n");
       return;
     }
-    const call = await reply(index);
+    const call = await reply(index, body);
     response.writeHead(200, { "Content-Type": "text/event-stream" });
     const emit = (type: string, value: object) =>
       response.write(`data: ${JSON.stringify({ type, ...value })}\n\n`);

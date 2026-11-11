@@ -24,7 +24,7 @@ export function computerTools(
   files: Files,
   owner: string,
   scope: string,
-  options: { before?: () => Promise<void>; signal?: AbortSignal } = {},
+  options: { before?: () => Promise<void>; signal?: AbortSignal; readOnly?: boolean } = {},
 ) {
   const tool = <T extends z.ZodType>(
     name: string,
@@ -54,20 +54,24 @@ export function computerTools(
       z.object({}),
       async () => computer.snapshot(owner),
     ),
-    tool(
-      "start_computer",
-      computer.provider === "e2b-desktop"
-        ? "Start the configured private Linux desktop computer"
-        : "Start the configured private Linux computer with networking disabled",
-      z.object({}),
-      async () => computer.start(owner),
-    ),
-    tool(
-      "stop_computer",
-      "Stop the private Linux computer while preserving /workspace",
-      z.object({}),
-      async () => computer.stop(owner),
-    ),
+    ...(options.readOnly
+      ? []
+      : [
+          tool(
+            "start_computer",
+            computer.provider === "e2b-desktop"
+              ? "Start the configured private Linux desktop computer"
+              : "Start the configured private Linux computer with networking disabled",
+            z.object({}),
+            async () => computer.start(owner),
+          ),
+          tool(
+            "stop_computer",
+            "Stop the private Linux computer while preserving /workspace",
+            z.object({}),
+            async () => computer.stop(owner),
+          ),
+        ]),
     tool(
       "run_computer_command",
       "Run bash only inside the private computer and return its persisted output and exit receipt",
@@ -90,77 +94,82 @@ export function computerTools(
       computerPathSchema,
       async ({ path }) => computer.read(owner, path),
     ),
-    tool(
-      "write_computer_file",
-      "Save a UTF-8 file up to 256 KB inside /workspace",
-      computerWriteSchema,
-      async ({ path, text }) => computer.write(owner, path, text),
-    ),
-    tool(
-      "mkdir_computer",
-      "Create a directory inside /workspace",
-      computerPathSchema,
-      async ({ path }) => computer.mkdir(owner, path),
-    ),
-    tool(
-      "import_computer_pdf",
-      computer.provider === "e2b-desktop"
-        ? "Copy an owned app PDF into the computer workspace"
-        : "Copy an owned app PDF into the computer without network access",
-      computerPathSchema.extend({ fileId: z.string().min(1) }),
-      async ({ path, fileId }) => computer.writePdf(owner, path, await files.bytes(owner, fileId)),
-    ),
-    ...(computer.provider === "e2b-desktop"
-      ? [
+    ...(options.readOnly
+      ? []
+      : [
           tool(
-            "use_desktop",
-            `See and operate the computer's graphical desktop. Actions: screenshot, left_click, double_click, right_click, mouse_move, type, key, scroll, wait. Coordinates are [x, y] pixels in the ${resolution.join("x")} screenshot. Every action returns a new screenshot. Fails when the computer is stopped; start it first.`,
-            desktopActionSchema.safeExtend({ operationId: z.string().min(1).max(120) }),
-            async ({ operationId, ...action }) => {
-              const shot = await computer.desktopAction(owner, action, {
-                idempotencyKey: `${scope}:${operationId}`,
-              });
-              // A text part plus an image part: the model sees the screenshot in this
-              // run, while chat history keeps only the text (see tanstack-agent.ts).
-              return [
-                {
-                  type: "text" as const,
-                  content: JSON.stringify({
-                    status: shot.receipt.status,
-                    action: shot.receipt.command,
-                    receiptId: shot.receipt.id,
-                    screen: { width: shot.width, height: shot.height },
-                    screenshot: shot.data
-                      ? "attached as an image for this step only"
-                      : "unavailable",
-                    warning: shot.warning,
-                  }),
-                },
-                ...(shot.data
-                  ? [
+            "write_computer_file",
+            "Save a UTF-8 file up to 256 KB inside /workspace",
+            computerWriteSchema,
+            async ({ path, text }) => computer.write(owner, path, text),
+          ),
+          tool(
+            "mkdir_computer",
+            "Create a directory inside /workspace",
+            computerPathSchema,
+            async ({ path }) => computer.mkdir(owner, path),
+          ),
+          tool(
+            "import_computer_pdf",
+            computer.provider === "e2b-desktop"
+              ? "Copy an owned app PDF into the computer workspace"
+              : "Copy an owned app PDF into the computer without network access",
+            computerPathSchema.extend({ fileId: z.string().min(1) }),
+            async ({ path, fileId }) =>
+              computer.writePdf(owner, path, await files.bytes(owner, fileId)),
+          ),
+          ...(computer.provider === "e2b-desktop"
+            ? [
+                tool(
+                  "use_desktop",
+                  `See and operate the computer's graphical desktop. Actions: screenshot, left_click, double_click, right_click, mouse_move, type, key, scroll, wait. Coordinates are [x, y] pixels in the ${resolution.join("x")} screenshot. Every action returns a new screenshot. Fails when the computer is stopped; start it first.`,
+                  desktopActionSchema.safeExtend({ operationId: z.string().min(1).max(120) }),
+                  async ({ operationId, ...action }) => {
+                    const shot = await computer.desktopAction(owner, action, {
+                      idempotencyKey: `${scope}:${operationId}`,
+                    });
+                    // A text part plus an image part: the model sees the screenshot in this
+                    // run, while chat history keeps only the text (see tanstack-agent.ts).
+                    return [
                       {
-                        type: "image" as const,
-                        source: {
-                          type: "data" as const,
-                          value: shot.data,
-                          mimeType: shot.mimeType,
-                        },
+                        type: "text" as const,
+                        content: JSON.stringify({
+                          status: shot.receipt.status,
+                          action: shot.receipt.command,
+                          receiptId: shot.receipt.id,
+                          screen: { width: shot.width, height: shot.height },
+                          screenshot: shot.data
+                            ? "attached as an image for this step only"
+                            : "unavailable",
+                          warning: shot.warning,
+                        }),
                       },
-                    ]
-                  : []),
-              ];
+                      ...(shot.data
+                        ? [
+                            {
+                              type: "image" as const,
+                              source: {
+                                type: "data" as const,
+                                value: shot.data,
+                                mimeType: shot.mimeType,
+                              },
+                            },
+                          ]
+                        : []),
+                    ];
+                  },
+                ),
+              ]
+            : []),
+          tool(
+            "export_computer_pdf",
+            "Import a completed workspace PDF into app Files",
+            computerPathSchema,
+            async ({ path }) => {
+              const { name, bytes } = await computer.pdfBytes(owner, path);
+              return files.import(owner, name, bytes, `Computer: ${path}`);
             },
           ),
-        ]
-      : []),
-    tool(
-      "export_computer_pdf",
-      "Import a completed workspace PDF into app Files",
-      computerPathSchema,
-      async ({ path }) => {
-        const { name, bytes } = await computer.pdfBytes(owner, path);
-        return files.import(owner, name, bytes, `Computer: ${path}`);
-      },
-    ),
+        ]),
   ];
 }

@@ -50,6 +50,8 @@ export interface Config {
   workerUrl?: string;
   workerToken?: string;
   taskWorkerEnabled?: boolean;
+  /** Concurrent tasks one worker executes; also bounds parallel sub-agents. */
+  agentMaxParallel?: number;
   webSearchEnabled?: boolean;
   computerEnabled?: boolean;
   computerImage?: string;
@@ -156,6 +158,9 @@ export function readConfig(): Config {
     workerUrl: browserWorkerUrl(process.env.BROWSER_WORKER_URL),
     workerToken: process.env.WORKER_TOKEN,
     taskWorkerEnabled: process.env.TASK_WORKER_ENABLED !== "false",
+    // ponytail: one number bounds both the worker pool and parallel sub-agents;
+    // split them only if sub-agents ever need a separate budget.
+    agentMaxParallel: Math.max(1, Math.min(10, Number(process.env.AGENT_MAX_PARALLEL ?? 3) || 3)),
     webSearchEnabled: process.env.WEB_SEARCH_ENABLED !== "false",
     computerEnabled: process.env.COMPUTER_ENABLED === "true",
     computerImage: process.env.COMPUTER_IMAGE ?? "openmuse-computer:local",

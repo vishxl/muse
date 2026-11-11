@@ -52,6 +52,18 @@ export class Store {
     );
     return result.rows.map((row) => row.data as T);
   }
+  /** Tasks whose state names a parent (delegated sub-agents), newest first. */
+  async listByParentId<T = Record<string, unknown>>(
+    owner: string,
+    kind: string,
+    parentId: string,
+  ): Promise<T[]> {
+    const result = await this.db.query(
+      "SELECT data FROM records WHERE owner=$1 AND kind=$2 AND data->'state'->>'parentId'=$3 ORDER BY updated_at DESC,id",
+      [owner, kind, parentId],
+    );
+    return result.rows.map((row) => row.data as T);
+  }
   /** Rows of one kind named by id, in the same order `list` returns them. */
   async listByIds<T = Record<string, unknown>>(
     owner: string,

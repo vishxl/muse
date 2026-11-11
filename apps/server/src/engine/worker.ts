@@ -35,6 +35,7 @@ export class TaskWorker {
       now?: () => number;
       leaseMs?: number;
       pollMs?: number;
+      maxParallel?: number;
       settled?: (owner: string, task: AgentTask) => Promise<void>;
     } = {},
   ) {}
@@ -86,7 +87,7 @@ export class TaskWorker {
       );
       const eligible = [];
       for (const record of due) {
-        if (this.inFlight.size + eligible.length >= 3) break;
+        if (this.inFlight.size + eligible.length >= (this.options.maxParallel ?? 3)) break;
         if (record.value.status === "waiting_approval") {
           const action = record.value.actionId
             ? await this.db.get<{ status: string; expiresAt?: string }>(
@@ -119,6 +120,9 @@ export class TaskWorker {
     } finally {
       this.ticking = false;
     }
+    // A later tick is not blocked by these runs: `ticking` was already cleared
+    // above, and long-running parents (for example one waiting on sub-agents)
+    // must never stop the pool from starting queued work.
     await Promise.all(started);
   }
   private async run(owner: string, previous: AgentTask) {
