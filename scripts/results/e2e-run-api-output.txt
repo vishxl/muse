@@ -1,0 +1,41 @@
+20 steps, 1 failed
+ok 200 create-session
+   {"token":"o6AG3ypAaiHYPa-5s3pyn-iX-_35xVMPwfZ_BNQ4Nyc","mode":"sample"}
+ok 200 main-thread (provision)
+   {"threadId":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","existing":true}
+ok 200 main-thread (re-open)
+   {"threadId":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","existing":true}
+ok 200 threads list (empty)
+   {"threads":[{"id":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","name":null,"archived":false,"createdAt":"2026-11-11T17:00:31.3
+ok 200 threads list (forged userId)
+   {"threads":[{"id":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","name":null,"archived":false,"createdAt":"2026-11-11T17:00:31.3
+ok 200 main-thread id
+   {"threadId":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","existing":true}
+ok 200 rename
+   {"ok":true}
+ok 200 list (after rename)
+   {"threads":[{"id":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","name":"Trip planning","archived":false,"createdAt":"2026-11-11
+ok 200 archive
+   {"ok":true}
+ok 200 list (after archive)
+   {"threads":[{"id":"e2e-run-thread","name":null,"archived":false,"createdAt":"2026-11-11T16:59:01.677Z","lastUpdatedAt":"
+ok 200 list (includeArchived)
+   {"threads":[{"id":"180b3f1d-dc15-4cf5-917f-7e6f89d38f32","name":"Trip planning","archived":true,"createdAt":"2026-11-11T
+ok 200 unarchive (PATCH archived:false)
+   {"ok":true}
+ok 200 messages (empty)
+   {"messages":[]}
+!! 401 unauthenticated list
+   {"error":"Sign in to OpenMuse"}
+ok 200 main-thread (delete)
+   {"ok":true}
+ok 200 list (after delete)
+   {"threads":[{"id":"e2e-run-thread","name":null,"archived":false,"createdAt":"2026-11-11T16:59:01.677Z","lastUpdatedAt":"
+ok 200 agent run (SSE)
+   ["RUN_STARTED","TEXT_MESSAGE_CHUNK","TEXT_MESSAGE_CHUNK","TEXT_MESSAGE_CHUNK","TEXT_MESSAGE_CHUNK","TEXT_MESSAGE_CHUNK",
+ok 200 connect (replay)
+   "data: {\"role\":\"user\",\"type\":\"TEXT_MESSAGE_START\",\"messageId\":\"m1\"}\n\ndata: {\"type\":\"TEXT_MESSAGE_CONTEN
+ok 200 stop (idle thread)
+   {"ok":true}
+ok 200 messages (after run)
+   {"messages":[{"id":"m1","role":"user","content":"Show my calendar"},{"id":"openai-chat-1794416341771-9wb5ogd4wuc","role"

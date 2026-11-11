@@ -130,6 +130,31 @@ await call("main-thread (delete)", `/api/copilotkit/threads/${mainId}`, {
 });
 await call("list (after delete)", "/api/copilotkit/threads?agentId=default", { ...h() });
 
+// Native run API (step 3): run streams SSE events, connect replays, stop aborts.
+const turn = await fetch(`http://localhost:${port}/api/agent/run`, {
+  method: "POST",
+  ...h({
+    threadId: "e2e-run-thread",
+    messages: [{ id: "m1", role: "user", content: "Show my calendar" }],
+  }),
+});
+const text = await turn.text();
+const events = text
+  .split("\n")
+  .filter((line) => line.startsWith("data: "))
+  .map((line) => JSON.parse(line.slice(6)));
+steps.push({
+  step: "agent run (SSE)",
+  status: turn.status,
+  body: events.map((e: { type: string }) => e.type),
+});
+await call("connect (replay)", "/api/agent/connect", {
+  method: "POST",
+  ...h({ threadId: "e2e-run-thread" }),
+});
+await call("stop (idle thread)", "/api/agent/stop/e2e-run-thread", { method: "POST", ...h({}) });
+await call("messages (after run)", `/api/copilotkit/threads/e2e-run-thread/messages`, { ...h() });
+
 await mkdir("artifacts", { recursive: true });
 await writeFile(
   "artifacts/e2e-threads-demo.json",

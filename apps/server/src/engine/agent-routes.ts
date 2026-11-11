@@ -1,0 +1,193 @@
+import { randomUUID } from "node:crypto";
+import type { AGUIEvent } from "@ag-ui/core";
+import { Hono } from "hono";
+import type { Observable } from "rxjs";
+import { z } from "zod";
+import { agentConfigured } from "../agent.ts";
+import type { Config } from "../config.ts";
+import type { Store } from "../db.ts";
+import { AppError } from "../errors.ts";
+import { NativeThreadStore } from "../threads.ts";
+import { ConversationAgent } from "./conversation.ts";
+import type { AgentService } from "./service.ts";
+
+/** Bridges an Observable into an AsyncIterable so the SSE bridge can drain it. */
+class ObservableQueue implements AsyncIterable<AGUIEvent> {
+  private readonly buffer: AGUIEvent[] = [];
+  private notify: (() => void) | undefined;
+  private done = false;
+  private error: unknown;
+
+  constructor(source: Observable<AGUIEvent>) {
+    source.subscribe({
+      next: (event) => {
+        this.buffer.push(event);
+        this.notify?.();
+      },
+      error: (cause) => {
+        this.error = cause;
+        this.done = true;
+        this.notify?.();
+      },
+      complete: () => {
+        this.done = true;
+        this.notify?.();
+      },
+    });
+  }
+
+  async *[Symbol.asyncIterator](): AsyncIterator<AGUIEvent> {
+    while (true) {
+      if (this.buffer.length) {
+        yield this.buffer.shift() as AGUIEvent;
+        continue;
+      }
+      if (this.done) {
+        if (this.error !== undefined) throw this.error;
+        return;
+      }
+      await new Promise<void>((resolve) => (this.notify = resolve));
+    }
+  }
+}
+
+const runInputSchema = z.object({
+  threadId: z.string().min(1).max(200),
+  runId: z.string().min(1).max(200).optional(),
+  messages: z
+    .array(
+      z.object({
+        id: z.string(),
+        role: z.string(),
+        content: z.unknown().optional(),
+      }),
+    )
+    .max(1000),
+});
+
+/** The client's wire protocol: AG-UI events encoded as `data: {json}\n\n` frames. */
+function sse(events: AsyncIterable<unknown>): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      try {
+        for await (const event of events)
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+      } catch (error) {
+        // A failed stream still needs its terminal frame so the client stops reading.
+        const message = error instanceof Error ? error.message : "Run failed";
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify({ type: "RUN_ERROR", message })}\n\n`),
+        );
+      } finally {
+        controller.close();
+      }
+    },
+  });
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    },
+  });
+}
+
+/**
+ * Native agent run API over the local runner and thread store (§G.3). Replaces
+ * the CopilotKit runtime routes: `POST /run` streams a turn as SSE, `POST
+ * /connect` replays a thread's saved event log, `POST /stop/:threadId` aborts
+ * an active run. Owner scoping comes from `auth.owner`, not a client-supplied
+ * userId. Run events persist to the thread store as they stream, so replay
+ * works after a restart.
+ */
+export function nativeAgentRoutes(o: {
+  service: AgentService;
+  auth: { owner(authorization: string | undefined): Promise<string> };
+  db: Store;
+  config: Config;
+}): Hono<{ Variables: { owner: string } }> {
+  const app = new Hono<{ Variables: { owner: string } }>();
+  const threads = new NativeThreadStore(o.db);
+  // One active run per thread in this process. A second run on the same thread
+  // is refused with 409, the lock error the client's queue treats as "held".
+  const activeRuns = new Map<string, AbortController>();
+
+  app.post("/run", async (c) => {
+    if (!agentConfigured(o.config))
+      throw new AppError(
+        "Configure a model and provider API key, or a valid AG-UI endpoint, to start chat",
+        503,
+      );
+    const owner = c.get("owner");
+    const input = runInputSchema.parse(await c.req.json());
+    if (activeRuns.has(input.threadId)) throw new AppError("Thread is locked", 409);
+    await threads.getOrCreate({ threadId: input.threadId, owner });
+    // Persist the new user message as its TEXT_MESSAGE_START/CONTENT bracket pair
+    // so replay (fold) reconstructs it like any assistant message.
+    const latestUser = input.messages.at(-1);
+    if (latestUser && typeof latestUser.content === "string")
+      await threads
+        .append(owner, input.threadId, [
+          { type: "TEXT_MESSAGE_START", messageId: latestUser.id, role: "user" },
+          { type: "TEXT_MESSAGE_CONTENT", messageId: latestUser.id, delta: latestUser.content },
+          { type: "TEXT_MESSAGE_END", messageId: latestUser.id },
+        ] as AGUIEvent[])
+        .catch(() => {});
+    const agent = new ConversationAgent(o.config, o.service, owner);
+    const runId = input.runId ?? randomUUID();
+    const controller = new AbortController();
+    activeRuns.set(input.threadId, controller);
+    const events = (async function* () {
+      const collected: AGUIEvent[] = [];
+      try {
+        const stream = agent.run({
+          threadId: input.threadId,
+          runId,
+          messages: input.messages as never,
+          state: {},
+          context: [],
+          tools: [],
+          forwardedProps: {},
+        });
+        // The ConversationAgent pipeline is an Observable; wrap it so the SSE
+        // bridge can iterate it like any AsyncIterable.
+        const queue = new ObservableQueue(stream as Observable<AGUIEvent>);
+        for await (const event of queue) {
+          collected.push(event);
+          yield event;
+        }
+      } finally {
+        activeRuns.delete(input.threadId);
+        // Persist the turn's events so replay after a restart shows them.
+        if (collected.length)
+          await threads.append(owner, input.threadId, collected).catch(() => {});
+      }
+    })();
+    return sse(events);
+  });
+
+  /** Replay a thread's saved events so a reopened conversation shows its history. */
+  app.post("/connect", async (c) => {
+    const owner = c.get("owner");
+    const { threadId } = z
+      .object({ threadId: z.string().min(1).max(200) })
+      .parse(await c.req.json());
+    const threads = new NativeThreadStore(o.db);
+    if (!(await threads.get(owner, threadId))) throw new AppError("Thread not found", 404);
+    const log = await threads.log(owner, threadId);
+    return sse(
+      (async function* () {
+        for (const event of log) yield event;
+      })(),
+    );
+  });
+
+  app.post("/stop/:threadId", async (c) => {
+    const controller = activeRuns.get(c.req.param("threadId"));
+    if (controller) controller.abort();
+    return c.json({ ok: true });
+  });
+
+  return app;
+}

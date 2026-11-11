@@ -1,0 +1,303 @@
+{
+  "steps": [
+    {
+      "step": "create-session",
+      "status": 200,
+      "body": {
+        "token": "o6AG3ypAaiHYPa-5s3pyn-iX-_35xVMPwfZ_BNQ4Nyc",
+        "mode": "sample"
+      }
+    },
+    {
+      "step": "main-thread (provision)",
+      "status": 200,
+      "body": {
+        "threadId": "180b3f1d-dc15-4cf5-917f-7e6f89d38f32",
+        "existing": true
+      }
+    },
+    {
+      "step": "main-thread (re-open)",
+      "status": 200,
+      "body": {
+        "threadId": "180b3f1d-dc15-4cf5-917f-7e6f89d38f32",
+        "existing": true
+      }
+    },
+    {
+      "step": "threads list (empty)",
+      "status": 200,
+      "body": {
+        "threads": [
+          {
+            "id": "180b3f1d-dc15-4cf5-917f-7e6f89d38f32",
+            "name": null,
+            "archived": false,
+            "createdAt": "2026-11-11T17:00:31.386Z",
+            "lastUpdatedAt": "2026-11-11T17:00:31.386Z"
+          },
+          {
+            "id": "e2e-run-thread",
+            "name": null,
+            "archived": false,
+            "createdAt": "2026-11-11T16:59:01.677Z",
+            "lastUpdatedAt": "2026-11-11T16:59:46.594Z"
+          }
+        ],
+        "nextCursor": null,
+        "joinCode": ""
+      }
+    },
+    {
+      "step": "threads list (forged userId)",
+      "status": 200,
+      "body": {
+        "threads": [
+          {
+            "id": "180b3f1d-dc15-4cf5-917f-7e6f89d38f32",
+            "name": null,
+            "archived": false,
+            "createdAt": "2026-11-11T17:00:31.386Z",
+            "lastUpdatedAt": "2026-11-11T17:00:31.386Z"
+          },
+          {
+            "id": "e2e-run-thread",
+            "name": null,
+            "archived": false,
+            "createdAt": "2026-11-11T16:59:01.677Z",
+            "lastUpdatedAt": "2026-11-11T16:59:46.594Z"
+          }
+        ],
+        "nextCursor": null,
+        "joinCode": ""
+      }
+    },
+    {
+      "step": "main-thread id",
+      "status": 200,
+      "body": {
+        "threadId": "180b3f1d-dc15-4cf5-917f-7e6f89d38f32",
+        "existing": true
+      }
+    },
+    {
+      "step": "rename",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "step": "list (after rename)",
+      "status": 200,
+      "body": {
+        "threads": [
+          {
+            "id": "180b3f1d-dc15-4cf5-917f-7e6f89d38f32",
+            "name": "Trip planning",
+            "archived": false,
+            "createdAt": "2026-11-11T17:00:31.386Z",
+            "lastUpdatedAt": "2026-11-11T17:00:31.402Z"
+          },
+          {
+            "id": "e2e-run-thread",
+            "name": null,
+            "archived": false,
+            "createdAt": "2026-11-11T16:59:01.677Z",
+            "lastUpdatedAt": "2026-11-11T16:59:46.594Z"
+          }
+        ],
+        "nextCursor": null,
+        "joinCode": ""
+      }
+    },
+    {
+      "step": "archive",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "step": "list (after archive)",
+      "status": 200,
+      "body": {
+        "threads": [
+          {
+            "id": "e2e-run-thread",
+            "name": null,
+            "archived": false,
+            "createdAt": "2026-11-11T16:59:01.677Z",
+            "lastUpdatedAt": "2026-11-11T16:59:46.594Z"
+          }
+        ],
+        "nextCursor": null,
+        "joinCode": ""
+      }
+    },
+    {
+      "step": "list (includeArchived)",
+      "status": 200,
+      "body": {
+        "threads": [
+          {
+            "id": "180b3f1d-dc15-4cf5-917f-7e6f89d38f32",
+            "name": "Trip planning",
+            "archived": true,
+            "createdAt": "2026-11-11T17:00:31.386Z",
+            "lastUpdatedAt": "2026-11-11T17:00:31.408Z"
+          },
+          {
+            "id": "e2e-run-thread",
+            "name": null,
+            "archived": false,
+            "createdAt": "2026-11-11T16:59:01.677Z",
+            "lastUpdatedAt": "2026-11-11T16:59:46.594Z"
+          }
+        ],
+        "nextCursor": null,
+        "joinCode": ""
+      }
+    },
+    {
+      "step": "unarchive (PATCH archived:false)",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "step": "messages (empty)",
+      "status": 200,
+      "body": {
+        "messages": []
+      }
+    },
+    {
+      "step": "unauthenticated list",
+      "status": 401,
+      "body": {
+        "error": "Sign in to OpenMuse"
+      }
+    },
+    {
+      "step": "main-thread (delete)",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "step": "list (after delete)",
+      "status": 200,
+      "body": {
+        "threads": [
+          {
+            "id": "e2e-run-thread",
+            "name": null,
+            "archived": false,
+            "createdAt": "2026-11-11T16:59:01.677Z",
+            "lastUpdatedAt": "2026-11-11T16:59:46.594Z"
+          }
+        ],
+        "nextCursor": null,
+        "joinCode": ""
+      }
+    },
+    {
+      "step": "agent run (SSE)",
+      "status": 200,
+      "body": [
+        "RUN_STARTED",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "TEXT_MESSAGE_CHUNK",
+        "RUN_FINISHED"
+      ]
+    },
+    {
+      "step": "connect (replay)",
+      "status": 200,
+      "body": "data: {\"role\":\"user\",\"type\":\"TEXT_MESSAGE_START\",\"messageId\":\"m1\"}\n\ndata: {\"type\":\"TEXT_MESSAGE_CONTENT\",\"delta\":\"Show my calendar\",\"messageId\":\"m1\"}\n\ndata: {\"type\":\"TEXT_MESSAGE_END\",\"messageId\":\"m1\"}\n\ndata: {\"type\":\"RUN_STARTED\",\"runId\":\"1ffe7595-1cec-4e08-a269-4b9da26ed8c7\",\"threadId\":\"e2e-run-thread\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\"Happy to pull that up. Two quick details\",\"messageId\":\"openai-chat-1794416341771-9wb5ogd4wuc\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" so I read the right window:\\n\\n1. **Date\",\"messageId\":\"openai-chat-1794416341771-9wb5ogd4wuc\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" range** — e.g., today, this week, or\",\"messageId\":\"openai-chat-1794416341771-9wb5ogd4wuc\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" specific dates?\\n2. **Time zone** — so\",\"messageId\":\"openai-chat-1794416341771-9wb5ogd4wuc\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" I request the correct times (I shouldn't guess\",\"messageId\":\"openai-chat-1794416341771-9wb5ogd4wuc\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" it).\\n\\nOnce you tell me, I'll read your primary\",\"messageId\":\"openai-chat-1794416341771-9wb5ogd4wuc\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" calendar and list the events overlapping that range.\",\"messageId\":\"openai-chat-1794416341771-9wb5ogd4wuc\"}\n\ndata: {\"type\":\"RUN_FINISHED\",\"runId\":\"1ffe7595-1cec-4e08-a269-4b9da26ed8c7\",\"threadId\":\"e2e-run-thread\"}\n\ndata: {\"role\":\"user\",\"type\":\"TEXT_MESSAGE_START\",\"messageId\":\"m1\"}\n\ndata: {\"type\":\"TEXT_MESSAGE_CONTENT\",\"delta\":\"Show my calendar\",\"messageId\":\"m1\"}\n\ndata: {\"type\":\"TEXT_MESSAGE_END\",\"messageId\":\"m1\"}\n\ndata: {\"type\":\"RUN_STARTED\",\"runId\":\"9ef4d875-654d-4603-8ecc-2767741cea0b\",\"threadId\":\"e2e-run-thread\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\"Happy to pull that up. Two\",\"messageId\":\"openai-chat-1794416380280-j8sl6g8klxr\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" quick things before I read your calendar:\\n\\n1. **What range\",\"messageId\":\"openai-chat-1794416380280-j8sl6g8klxr\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" do you want to see?** (e.g., today\",\"messageId\":\"openai-chat-1794416380280-j8sl6g8klxr\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\", this week, a specific date range)\\n2. **What\",\"messageId\":\"openai-chat-1794416380280-j8sl6g8klxr\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\"'s your time zone?** I don't want to assume\",\"messageId\":\"openai-chat-1794416380280-j8sl6g8klxr\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" it.\\n\\nLet me know and I'll fetch the events.\",\"messageId\":\"openai-chat-1794416380280-j8sl6g8klxr\"}\n\ndata: {\"type\":\"RUN_FINISHED\",\"runId\":\"9ef4d875-654d-4603-8ecc-2767741cea0b\",\"threadId\":\"e2e-run-thread\"}\n\ndata: {\"role\":\"user\",\"type\":\"TEXT_MESSAGE_START\",\"messageId\":\"m1\"}\n\ndata: {\"type\":\"TEXT_MESSAGE_CONTENT\",\"delta\":\"Show my calendar\",\"messageId\":\"m1\"}\n\ndata: {\"type\":\"TEXT_MESSAGE_END\",\"messageId\":\"m1\"}\n\ndata: {\"type\":\"RUN_STARTED\",\"runId\":\"03429dca-db8d-4844-ad71-8ad1b39f47a0\",\"threadId\":\"e2e-run-thread\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\"Happy to pull that up. What date range would\",\"messageId\":\"openai-chat-1794416384337-u895ukctcgn\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" you like to see? For example:\\n\\n- A\",\"messageId\":\"openai-chat-1794416384337-u895ukctcgn\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" specific week (e.g., \\\"next week\\\")\",\"messageId\":\"openai-chat-1794416384337-u895ukctcgn\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\"\\n- A specific day (e.g., \\\"tomorrow\\\")\\n-\",\"messageId\":\"openai-chat-1794416384337-u895ukctcgn\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" A custom range (e.g., \\\"June 1–\",\"messageId\":\"openai-chat-1794416384337-u895ukctcgn\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\"14\\\")\\n\\nAlso, let me know your time zone if you want\",\"messageId\":\"openai-chat-1794416384337-u895ukctcgn\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" me to display times accurately (I shouldn't assume\",\"messageId\":\"openai-chat-1794416384337-u895ukctcgn\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" one). Once you give me a range, I'll\",\"messageId\":\"openai-chat-1794416384337-u895ukctcgn\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" read your primary calendar and show up to 20 overlapping\",\"messageId\":\"openai-chat-1794416384337-u895ukctcgn\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" events.\",\"messageId\":\"openai-chat-1794416384337-u895ukctcgn\"}\n\ndata: {\"type\":\"RUN_FINISHED\",\"runId\":\"03429dca-db8d-4844-ad71-8ad1b39f47a0\",\"threadId\":\"e2e-run-thread\"}\n\ndata: {\"role\":\"user\",\"type\":\"TEXT_MESSAGE_START\",\"messageId\":\"m1\"}\n\ndata: {\"type\":\"TEXT_MESSAGE_CONTENT\",\"delta\":\"Show my calendar\",\"messageId\":\"m1\"}\n\ndata: {\"type\":\"TEXT_MESSAGE_END\",\"messageId\":\"m1\"}\n\ndata: {\"type\":\"RUN_STARTED\",\"runId\":\"58959135-c0b4-4367-afef-71c843f3b42b\",\"threadId\":\"e2e-run-thread\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\"Happy\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" to pull\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" that up\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\". A\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" couple of quick details\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" first\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\":\\n\\n1. **What\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" range do\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" you want to\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" see?** (e.g\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\"., today, this week,\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" this month, or a specific\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" date range)\\n2. **\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\"What time zone should\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" I use\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\"?** I\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\"'ll read the primary\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" calendar with times\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" shown\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" in your local zone\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\".\\n\\nOnce\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" you confirm,\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" I'll fetch\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" the events and list\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\" them here\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"role\":\"assistant\",\"type\":\"TEXT_MESSAGE_CHUNK\",\"delta\":\".\",\"messageId\":\"openai-chat-1794416431434-rmuiahc3py\"}\n\ndata: {\"type\":\"RUN_FINISHED\",\"runId\":\"58959135-c0b4-4367-afef-71c843f3b42b\",\"threadId\":\"e2e-run-thread\"}\n\n"
+    },
+    {
+      "step": "stop (idle thread)",
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "step": "messages (after run)",
+      "status": 200,
+      "body": {
+        "messages": [
+          {
+            "id": "m1",
+            "role": "user",
+            "content": "Show my calendar"
+          },
+          {
+            "id": "openai-chat-1794416341771-9wb5ogd4wuc",
+            "role": "assistant",
+            "content": "Happy to pull that up. Two quick details so I read the right window:\n\n1. **Date range** — e.g., today, this week, or specific dates?\n2. **Time zone** — so I request the correct times (I shouldn't guess it).\n\nOnce you tell me, I'll read your primary calendar and list the events overlapping that range."
+          },
+          {
+            "id": "m1",
+            "role": "user",
+            "content": "Show my calendar"
+          },
+          {
+            "id": "openai-chat-1794416380280-j8sl6g8klxr",
+            "role": "assistant",
+            "content": "Happy to pull that up. Two quick things before I read your calendar:\n\n1. **What range do you want to see?** (e.g., today, this week, a specific date range)\n2. **What's your time zone?** I don't want to assume it.\n\nLet me know and I'll fetch the events."
+          },
+          {
+            "id": "m1",
+            "role": "user",
+            "content": "Show my calendar"
+          },
+          {
+            "id": "openai-chat-1794416384337-u895ukctcgn",
+            "role": "assistant",
+            "content": "Happy to pull that up. What date range would you like to see? For example:\n\n- A specific week (e.g., \"next week\")\n- A specific day (e.g., \"tomorrow\")\n- A custom range (e.g., \"June 1–14\")\n\nAlso, let me know your time zone if you want me to display times accurately (I shouldn't assume one). Once you give me a range, I'll read your primary calendar and show up to 20 overlapping events."
+          },
+          {
+            "id": "m1",
+            "role": "user",
+            "content": "Show my calendar"
+          },
+          {
+            "id": "openai-chat-1794416431434-rmuiahc3py",
+            "role": "assistant",
+            "content": "Happy to pull that up. A couple of quick details first:\n\n1. **What range do you want to see?** (e.g., today, this week, this month, or a specific date range)\n2. **What time zone should I use?** I'll read the primary calendar with times shown in your local zone.\n\nOnce you confirm, I'll fetch the events and list them here."
+          }
+        ]
+      }
+    }
+  ],
+  "serverOutput": "[OpenMuse] Using AGENT_BACKEND, DATA_DIR from the environment instead of .env. Unset them to use the .env values.\nnode:events:505\n    throw er; // Unhandled 'error' event\n    ^\n\nError: listen EADDRINUSE: address already in use 127.0.0.1:8787\n    at Server.setupListenHandle [as _listen2] (node:net:2328:16)\n    at listenInCluster (node:net:2437:12)\n    at node:net:2666:7\n    at process.processTicksAndRejections (node:internal/process/task_queues:90:21)\nEmitted 'error' event on Server instance at:\n    at emitErrorNT (node:net:2416:8)\n    at process.processTicksAndRejections (node:internal/process/task_queues:90:21) {\n  code: 'EADDRINUSE',\n  errno: -48,\n  syscall: 'listen',\n  address: '127.0.0.1',\n  port: 8787\n}\n\nNode.js v24.21.0\n"
+}

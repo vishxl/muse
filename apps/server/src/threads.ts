@@ -148,6 +148,22 @@ export class NativeThreadStore {
           if (message) message.content = (message.content ?? "") + event.delta;
           break;
         }
+        case "TEXT_MESSAGE_CHUNK": {
+          // Model runs stream CHUNKs (the client transforms them into
+          // brackets); the fold treats each new messageId as a new message.
+          const id = event.messageId as string;
+          let message = byId.get(id);
+          if (!message) {
+            message = {
+              id,
+              role: event.role === "developer" ? "system" : (event.role ?? "assistant"),
+            };
+            byId.set(id, message);
+            messages.push(message);
+          }
+          message.content = (message.content ?? "") + (event.delta ?? "");
+          break;
+        }
         case "TOOL_CALL_START": {
           const toolCall = {
             id: event.toolCallId,
@@ -194,6 +210,18 @@ export class NativeThreadStore {
   async remove(owner: string, id: string): Promise<void> {
     await this.db.remove(owner, "threads", id);
     await this.db.remove(owner, "thread-events", id);
+  }
+
+  /** One thread's metadata, or null when the owner has no such thread. */
+  async get(owner: string, id: string): Promise<Thread | null> {
+    const record = await this.db.get<ThreadRecord>(owner, "threads", id);
+    return record ? this.toThread(record) : null;
+  }
+
+  /** The raw AG-UI event log, oldest first — replay re-emits it as stored. */
+  async log(owner: string, id: string): Promise<AGUIEvent[]> {
+    const row = await this.db.get<{ id: string; events: AGUIEvent[] }>(owner, "thread-events", id);
+    return row?.events ?? [];
   }
 
   private toThread(record: ThreadRecord): Thread {
