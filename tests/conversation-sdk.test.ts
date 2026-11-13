@@ -33,7 +33,11 @@ class AgentRunner {
   }
   subscribe({ onError }: { onError: (event: RunError) => void }) {
     this.#listeners.push(onError);
-    return { unsubscribe: () => { this.#listeners = this.#listeners.filter((l) => l !== onError); } };
+    return {
+      unsubscribe: () => {
+        this.#listeners = this.#listeners.filter((l) => l !== onError);
+      },
+    };
   }
 }
 

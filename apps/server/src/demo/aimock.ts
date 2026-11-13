@@ -36,7 +36,9 @@ export interface FixtureResponse {
   content?: string;
   toolCalls?: ToolCall[];
 }
-type ResponseFactory = (request: ChatCompletionRequest) => FixtureResponse | Promise<FixtureResponse>;
+type ResponseFactory = (
+  request: ChatCompletionRequest,
+) => FixtureResponse | Promise<FixtureResponse>;
 
 /** Text of a message content, which may be a string or content parts. */
 export function getTextContent(content: ChatMessage["content"]): string | null {
@@ -149,7 +151,15 @@ export function createDemoMock(options: DemoMockOptions = {}): DemoMock {
     if (response.content) {
       for (let index = 0; index < response.content.length; index += chunkSize) {
         if (abort()) return;
-        sse(res, frame(id, parsed.model, { role: "assistant", content: response.content.slice(index, index + chunkSize) }, null));
+        sse(
+          res,
+          frame(
+            id,
+            parsed.model,
+            { role: "assistant", content: response.content.slice(index, index + chunkSize) },
+            null,
+          ),
+        );
         if (index + chunkSize < response.content.length) await delay(latency);
       }
     }
@@ -163,7 +173,12 @@ export function createDemoMock(options: DemoMockOptions = {}): DemoMock {
             parsed.model,
             {
               tool_calls: [
-                { index, id: call.id, type: "function", function: { name: call.name, arguments: "" } },
+                {
+                  index,
+                  id: call.id,
+                  type: "function",
+                  function: { name: call.name, arguments: "" },
+                },
               ],
             },
             null,
@@ -179,7 +194,10 @@ export function createDemoMock(options: DemoMockOptions = {}): DemoMock {
               parsed.model,
               {
                 tool_calls: [
-                  { index, function: { arguments: call.arguments.slice(cursor, cursor + chunkSize) } },
+                  {
+                    index,
+                    function: { arguments: call.arguments.slice(cursor, cursor + chunkSize) },
+                  },
                 ],
               },
               null,

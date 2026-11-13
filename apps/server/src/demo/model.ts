@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import {
   type ChatCompletionRequest,
   type ChatMessage,
+  createDemoMock,
   type FixtureResponse,
   getTextContent,
 } from "./aimock.ts";
-import { createDemoMock } from "./aimock.ts";
-import { z } from "zod";
 import { aquariumFixture, schoolTripFixture } from "./jev-fixture.ts";
 
 export const demoModel = "openai/openmuse-browser-demo";

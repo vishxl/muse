@@ -146,12 +146,9 @@ test("history retains rich tool messages and provider failures remain errors", a
       role: "tool",
     },
   ] as never);
-  const history = await app.request(
-    `/api/threads/${created.threadId}/messages?userId=forged`,
-    {
-      headers: headers(),
-    },
-  );
+  const history = await app.request(`/api/threads/${created.threadId}/messages?userId=forged`, {
+    headers: headers(),
+  });
   assert.equal(history.status, 200);
   const messages = (await history.json()).messages;
   const assistant = messages.find((m: { id: string }) => m.id === "a-1");

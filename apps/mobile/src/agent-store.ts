@@ -299,18 +299,10 @@ export class RestThreadList implements ThreadListClient {
   }
 
   archive(id: string): Promise<void> {
-    return this.api.request(
-      `/api/threads/${id}/archive`,
-      { agentId: "default" },
-      "POST",
-    );
+    return this.api.request(`/api/threads/${id}/archive`, { agentId: "default" }, "POST");
   }
 
   restore(id: string): Promise<void> {
-    return this.api.request(
-      `/api/threads/${id}`,
-      { agentId: "default", archived: false },
-      "PATCH",
-    );
+    return this.api.request(`/api/threads/${id}`, { agentId: "default", archived: false }, "PATCH");
   }
 }
