@@ -289,18 +289,18 @@ export class RestThreadList implements ThreadListClient {
     if (o.limit !== undefined) params.set("limit", String(o.limit));
     if (o.cursor) params.set("cursor", o.cursor);
     const page = await this.api.request<{ threads: Thread[]; nextCursor: string | null }>(
-      `/api/copilotkit/threads?${params.toString()}`,
+      `/api/threads?${params.toString()}`,
     );
     return { items: page.threads, cursor: page.nextCursor ?? undefined };
   }
 
   rename(id: string, name: string): Promise<void> {
-    return this.api.request(`/api/copilotkit/threads/${id}`, { agentId: "default", name }, "PATCH");
+    return this.api.request(`/api/threads/${id}`, { agentId: "default", name }, "PATCH");
   }
 
   archive(id: string): Promise<void> {
     return this.api.request(
-      `/api/copilotkit/threads/${id}/archive`,
+      `/api/threads/${id}/archive`,
       { agentId: "default" },
       "POST",
     );
@@ -308,7 +308,7 @@ export class RestThreadList implements ThreadListClient {
 
   restore(id: string): Promise<void> {
     return this.api.request(
-      `/api/copilotkit/threads/${id}`,
+      `/api/threads/${id}`,
       { agentId: "default", archived: false },
       "PATCH",
     );

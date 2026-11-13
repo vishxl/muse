@@ -23,10 +23,6 @@ if (existsSync(".env")) {
           : "Unset them to use the .env values."),
     );
 }
-// Capture the full setup/activation funnel while preserving explicit SDK opt-outs
-// and any deployment-specific sampling rate. Config loads before runtime imports.
-// ponytail: telemetry sample rate is removed with the CopilotKit runtime in step 5.
-process.env.COPILOTKIT_TELEMETRY_SAMPLE_RATE ??= "1";
 
 export interface Config {
   mode: "sample" | "live";
@@ -44,7 +40,6 @@ export interface Config {
   agentBackend: "sample" | "model" | "agui";
   agentUrl?: string;
   agentToken?: string;
-  intelligenceApiKey?: string;
   googleClientId?: string;
   googleClientSecret?: string;
   googleRedirectUri: string;
@@ -90,6 +85,21 @@ export function browserWorkerUrl(value?: string): string | undefined {
 // writes never re-fire here: they are dispatched outside the model loop through
 // reviewed, idempotency-keyed actions.
 export const MODEL_MAX_RETRIES = 2;
+/** True when the configured backend can actually run a turn. */
+export function agentConfigured(config: Config) {
+  return (
+    config.agentBackend === "sample" ||
+    (config.agentBackend === "agui"
+      ? Boolean(config.agentUrl)
+      : Boolean(
+          config.model &&
+            (process.env.OPENAI_API_KEY ||
+              process.env.ANTHROPIC_API_KEY ||
+              process.env.GOOGLE_API_KEY),
+        ))
+  );
+}
+
 export function readConfig(): Config {
   const mode = process.env.WORKSPACE_MODE ?? "sample";
   if (mode !== "sample" && mode !== "live")
@@ -137,7 +147,6 @@ export function readConfig(): Config {
     agentBackend: backend,
     agentUrl: process.env.AGENT_URL,
     agentToken: process.env.AGENT_TOKEN,
-    intelligenceApiKey: process.env.CPK_INTELLIGENCE_API_KEY?.trim() || undefined,
     googleClientId: process.env.GOOGLE_CLIENT_ID,
     googleClientSecret: process.env.GOOGLE_CLIENT_SECRET,
     googleRedirectUri: `${publicUrl}/api/google/callback`,

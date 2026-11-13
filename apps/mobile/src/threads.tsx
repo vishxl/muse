@@ -23,7 +23,6 @@ function newThreadId() {
 }
 export type Selection = { id: string; existing: boolean };
 const ThreadContext = createContext<{
-  enabled: boolean;
   selection: Selection;
   visited: Selection[];
   mainId: string;
@@ -35,17 +34,15 @@ const ThreadContext = createContext<{
   claimPrompt: (id: number) => boolean;
 } | null>(null);
 export function ThreadsProvider({ children }: { children: ReactNode }) {
-  const { workspace, navigate, api } = useWorkspace();
+  const { navigate, api } = useWorkspace();
   const handledPrompt = useRef(0);
-  const enabled = workspace.runtime.richThreads === true;
   const [selection, setSelection] = useState<Selection>({ id: "local", existing: false });
   const [visited, setVisited] = useState<Selection[]>([]);
   const [mainId, setMainId] = useState("local");
-  const [loading, setLoading] = useState(enabled);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!enabled) return;
     let active = true;
     setLoading(true);
     setError("");
@@ -65,7 +62,7 @@ export function ThreadsProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [api, enabled, attempt]);
+  }, [api, attempt]);
   function select(next: Selection) {
     setSelection(next);
     setVisited((items) => (items.some((item) => item.id === next.id) ? items : [...items, next]));
@@ -79,7 +76,6 @@ export function ThreadsProvider({ children }: { children: ReactNode }) {
           handledPrompt.current = id;
           return true;
         },
-        enabled,
         mainId,
         visited,
         loading,
@@ -100,7 +96,7 @@ export function useMuseThread() {
   return context;
 }
 /** The thread list, replacing the hosted `useThreads` hook. */
-function useThreadList(enabled: boolean) {
+function useThreadList() {
   const { api } = useWorkspace();
   const client = new RestThreadListClient(api);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
@@ -111,7 +107,6 @@ function useThreadList(enabled: boolean) {
   const [isMutating, setMutating] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!enabled) return;
     let active = true;
     setLoading(true);
     setError(null);
@@ -132,7 +127,7 @@ function useThreadList(enabled: boolean) {
     return () => {
       active = false;
     };
-  }, [client, enabled, attempt]);
+  }, [client, attempt]);
   async function fetchMore() {
     if (cursor === null || isLoading) return;
     setFetchMoreError(null);
@@ -168,7 +163,6 @@ function useThreadList(enabled: boolean) {
 }
 export function ThreadsSheet({ onClose }: { onClose: () => void }) {
   const {
-    enabled,
     selection,
     visited,
     mainId,
@@ -179,7 +173,7 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
     start,
   } = useMuseThread();
   const { workspace, open, navigate, refresh } = useWorkspace();
-  const threads = useThreadList(enabled);
+  const threads = useThreadList();
   const [editing, setEditing] = useState<string>();
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -205,7 +199,7 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
       onClose={onClose}
     >
       <View style={{ gap: 14 }}>
-        {enabled && loading ? (
+        {loading ? (
           <>
             <ErrorNotice error={mainError} />
             {mainError ? (
@@ -214,7 +208,7 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
               <ActivityIndicator color={colors.blueDark} />
             )}
           </>
-        ) : enabled ? (
+        ) : (
           <>
             <LinkRow
               icon={MessageCircle}
@@ -347,21 +341,6 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
             )}
             <Text style={s.small}>
               Side chats keep their own conversation context. Your agent’s saved memory is shared.
-            </Text>
-          </>
-        ) : (
-          <>
-            <LinkRow
-              icon={MessageCircle}
-              title="Main chat"
-              detail="Saved in this workspace"
-              onPress={() => {
-                navigate("chat");
-                onClose();
-              }}
-            />
-            <Text style={s.muted}>
-              Your conversation is saved in this workspace. You can manage connections in Apps.
             </Text>
           </>
         )}

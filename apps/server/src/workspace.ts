@@ -13,8 +13,7 @@ import type {
 import { GoogleClient } from "../../../packages/integrations/src/google.ts";
 import { createSamplePdf } from "../../../packages/integrations/src/pdf.ts";
 import type { ActionService } from "./actions.ts";
-import { agentConfigured } from "./agent.ts";
-import type { Config } from "./config.ts";
+import { agentConfigured, type Config } from "./config.ts";
 import type { Store } from "./db.ts";
 import { AppError } from "./errors.ts";
 import type { Files } from "./files.ts";
@@ -353,18 +352,10 @@ export class WorkspaceService {
           status: this.config.workerUrl && this.config.workerToken ? "connected" : "unconfigured",
           capabilities: ["Persistent sessions", "PDF downloads"],
         },
-        {
-          id: "openbot",
-          name: "OpenBot",
-          status: "unconfigured",
-          capabilities: ["Integration adapter available"],
-        },
       ],
       runtime: {
         provider: this.config.agentBackend === "sample" ? "sample" : "model",
         configured: agentConfigured(this.config),
-        openbotConfigured: false,
-        richThreads: true,
       },
     };
   }

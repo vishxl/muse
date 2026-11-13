@@ -1,6 +1,5 @@
 import "./config.ts";
 import { randomUUID } from "node:crypto";
-import { MessageSchema } from "@ag-ui/core";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -11,12 +10,11 @@ import {
   proposalSchema,
 } from "../../../packages/domain/src/index.ts";
 import { ActionService } from "./actions.ts";
-import { agentConfigured } from "./agent.ts";
 import { createAuth } from "./auth.ts";
 import { BrowserService } from "./browser.ts";
 import { ComputerService, type DockerRunner, resolveComputerDeployment } from "./computer.ts";
 import { computerRoutes } from "./computer-routes.ts";
-import type { Config } from "./config.ts";
+import { agentConfigured, type Config } from "./config.ts";
 import type { Store } from "./db.ts";
 import { nativeAgentRoutes } from "./engine/agent-routes.ts";
 import { agentRoutes } from "./engine/routes.ts";
@@ -226,9 +224,8 @@ export async function createApp(
     await threads.getOrCreate({ threadId: main.threadId, owner });
     return c.json({ threadId: main.threadId, existing: true });
   });
-  // Native thread CRUD (the client's useThreads wire protocol). Run/chat
-  // streaming still routes through the CopilotKit runtime until step 3.
-  app.get("/api/copilotkit/threads", async (c) => {
+  // Native thread CRUD (the client's useThreads wire protocol).
+  app.get("/api/threads", async (c) => {
     const page = await threads.list({
       owner: c.get("owner"),
       includeArchived: c.req.query("includeArchived") === "true",
@@ -237,7 +234,7 @@ export async function createApp(
     });
     return c.json({ threads: page.items, nextCursor: page.cursor ?? null, joinCode: "" });
   });
-  app.patch("/api/copilotkit/threads/:id", async (c) => {
+  app.patch("/api/threads/:id", async (c) => {
     const body = z
       .object({ name: z.string().optional(), archived: z.boolean().optional() })
       .parse(await c.req.json());
@@ -246,30 +243,20 @@ export async function createApp(
       await threads.setArchived(c.get("owner"), c.req.param("id"), body.archived);
     return c.json({ ok: true });
   });
-  app.post("/api/copilotkit/threads/:id/archive", async (c) => {
+  app.post("/api/threads/:id/archive", async (c) => {
     await threads.setArchived(c.get("owner"), c.req.param("id"), true);
     return c.json({ ok: true });
   });
-  app.post("/api/copilotkit/threads/:id/unarchive", async (c) => {
+  app.post("/api/threads/:id/unarchive", async (c) => {
     await threads.setArchived(c.get("owner"), c.req.param("id"), false);
     return c.json({ ok: true });
   });
-  app.delete("/api/copilotkit/threads/:id", async (c) => {
+  app.delete("/api/threads/:id", async (c) => {
     await threads.remove(c.get("owner"), c.req.param("id"));
     return c.json({ ok: true });
   });
-  app.get("/api/copilotkit/threads/:id/messages", async (c) => {
+  app.get("/api/threads/:id/messages", async (c) => {
     return c.json({ messages: await threads.messages(c.get("owner"), c.req.param("id")) });
-  });
-  app.get("/api/conversation", async (c) =>
-    c.json((await db.get(c.get("owner"), "conversations", "default")) ?? { messages: [] }),
-  );
-  app.put("/api/conversation", async (c) => {
-    const body = await c.req.json();
-    const messages = z.array(z.unknown()).max(1000).parse(body.messages);
-    for (const message of messages) MessageSchema.parse(message);
-    await db.put(c.get("owner"), "conversations", { id: "default", messages });
-    return c.json({ ok: true });
   });
   app.post("/api/files", async (c) => {
     const data = await c.req.parseBody();

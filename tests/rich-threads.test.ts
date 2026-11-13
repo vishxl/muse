@@ -166,7 +166,7 @@ test("workspace reports Rich Threads configuration without disclosing the projec
   const response = await app.request("/api/workspace", { headers: headers() });
   const body = await response.text();
   assert.ok(!body.includes("test-project-key-never-sent"));
-  // The runtime is native now; the legacy flag is still surfaced for compatibility.
+  // The runtime is native now; the legacy flag is gone.
   const runtime = JSON.parse(body).runtime;
-  assert.equal(typeof runtime.richThreads, "boolean");
+  assert.equal(typeof runtime.configured, "boolean");
 });

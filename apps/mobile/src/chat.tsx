@@ -13,12 +13,10 @@ import {
 } from "react-native";
 import { z } from "zod";
 import { type AgentEvent, ConversationAgent, type Message } from "./agent-store";
-import { ArtifactCard } from "./agent-ui";
 import { useAgentWorkspace } from "./agent-workspace";
 import { AssistantResponse } from "./assistant-response";
 import { BackgroundUpdates } from "./background-updates";
 import { BrowserRunContext, BrowserToolCard } from "./browser-tool-card";
-import { BrowserThreadCard } from "./computer";
 import { ConversationQueue, type QueuedMessage } from "./conversation-queue";
 import {
   ConversationTurnError,
@@ -32,7 +30,7 @@ import { confirmedJevSelection, displayJevUserMessage, latestJevPanelId } from "
 import { JevInteractionContext, JevToolCard } from "./jev-tool-card";
 import { MailToolCard } from "./mail-tool-card";
 import { SearchToolCard } from "./search-tool-card";
-import { FileThreadCard, TaskThreadCard } from "./thread-artifacts";
+import { TaskThreadCard } from "./thread-artifacts";
 import { type Selection, useMuseThread } from "./threads";
 import { Button, Card, CheckRow, colors, ErrorNotice, s } from "./ui";
 import { useWorkspace } from "./workspace";
@@ -150,10 +148,10 @@ export function ChatScreen({
   active?: boolean;
 }) {
   const { api, workspace: w, refresh, navigate } = useWorkspace();
-  const { data: agentWorkspace, refresh: refreshAgent } = useAgentWorkspace();
-  const { enabled: richThreads, mainId, claimPrompt } = useMuseThread();
+  const { refresh: refreshAgent } = useAgentWorkspace();
+  const { mainId, claimPrompt } = useMuseThread();
   const selection = thread || { id: "local", existing: false };
-  const threadId = richThreads ? selection.id : "local-main";
+  const threadId = selection.id;
   // One local agent per thread; it talks to the native /api/agent routes.
   const agent = useMemo(() => new ConversationAgent(api, threadId), [api, threadId]);
   const isReady = true;
@@ -172,7 +170,6 @@ export function ChatScreen({
   const [draft, setDraft] = useState("");
   const [focused, setFocused] = useState(false);
   const [inputHeight, setInputHeight] = useState(44);
-  const [showResults, setShowResults] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -189,7 +186,6 @@ export function ChatScreen({
   const followLatest = useRef(true);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const runLock = useRef(false);
-  const [saveError, setSaveError] = useState("");
   const [historyError, setHistoryError] = useState("");
   const [historyAttempt, setHistoryAttempt] = useState(0);
   // Loads still replaying history. A count, so an old load finishing does not end a newer one.
@@ -220,28 +216,23 @@ export function ChatScreen({
     setSyncing(false);
     const replay = agent.subscribe({
       onMessagesChanged: ({ messages }) => {
-        if (active && richThreads && messages.length) setLoaded(true);
+        if (active && messages.length) setLoaded(true);
       },
     });
     async function hydrate() {
       try {
-        if (richThreads) {
-          if (selection.existing) {
-            // Replaying history re-emits past RUN_ERROR events; only connection failures block loading.
-            // The replay returns once the thread is idle, so it also waits for a reply still
-            // running from before a reload. Sending earlier fails with a thread lock.
-            replaying.current += 1;
-            setSyncing(true);
-            try {
-              await agent.connect();
-            } finally {
-              replaying.current -= 1;
-              if (active) setSyncing(false);
-            }
+        if (selection.existing) {
+          // Replaying history re-emits past RUN_ERROR events; only connection failures block loading.
+          // The replay returns once the thread is idle, so it also waits for a reply still
+          // running from before a reload. Sending earlier fails with a thread lock.
+          replaying.current += 1;
+          setSyncing(true);
+          try {
+            await agent.connect();
+          } finally {
+            replaying.current -= 1;
+            if (active) setSyncing(false);
           }
-        } else {
-          const { messages } = await api.request<{ messages: Message[] }>("/api/conversation");
-          if (active) agent.setMessages(messages);
         }
         if (active) setLoaded(true);
       } catch (e) {
@@ -257,13 +248,9 @@ export function ChatScreen({
     return () => {
       active = false;
       replay.unsubscribe();
-      if (richThreads) void agent.detachActiveRun().catch(() => {});
+      void agent.detachActiveRun().catch(() => {});
     };
-  }, [agent, api, isReady, historyAttempt, richThreads, selection.existing]);
-  const saveHistory = useCallback(async () => {
-    if (!richThreads) await api.request("/api/conversation", { messages: agent.messages }, "PUT");
-    setSaveError("");
-  }, [agent, api, richThreads]);
+  }, [agent, api, isReady, historyAttempt, selection.existing]);
   /** Runs one turn; "held" means a queued message was refused by a lock and put back on hold. */
   const run = useCallback(
     async (message?: QueuedMessage): Promise<"held" | undefined> => {
@@ -290,20 +277,11 @@ export function ChatScreen({
         throw e;
       } finally {
         queuedTurn.current = false;
-        try {
-          await saveHistory();
-        } catch (e) {
-          queue.pause();
-          setSaveError(
-            `Conversation could not be saved: ${e instanceof Error ? e.message : String(e)}`,
-          );
-        } finally {
-          runLock.current = false;
-          setBusy(false);
-        }
+        runLock.current = false;
+        setBusy(false);
       }
     },
-    [agent, isReady, loaded, syncing, refresh, refreshAgent, saveHistory, queue],
+    [agent, isReady, loaded, syncing, refresh, refreshAgent, queue],
   );
   const runQueued = useCallback(
     async (message: QueuedMessage) => {
@@ -337,7 +315,7 @@ export function ChatScreen({
   const sendChoice = useCallback(
     (text: string, retry = false): Promise<void> => {
       const snapshot = queue.getSnapshot();
-      if (!loaded || !isReady || saveError || (!retry && snapshot.paused))
+      if (!loaded || !isReady || (!retry && snapshot.paused))
         return Promise.reject(new Error("The conversation is not ready for a choice yet."));
       if (retry) {
         if (runLock.current || agent.isRunning || snapshot.running || snapshot.pending.length)
@@ -354,7 +332,7 @@ export function ChatScreen({
       flush();
       return completion;
     },
-    [agent.isRunning, flush, isReady, loaded, queue, saveError],
+    [agent.isRunning, flush, isReady, loaded, queue],
   );
   useEffect(() => {
     if (!busy && !agent.isRunning && outbox.pending.length) flush();
@@ -385,9 +363,7 @@ export function ChatScreen({
     const text = draft.trim();
     if (!text || !isReady || !loaded) return;
     // A new submission can continue after Stop; held follow-ups still need explicit resume.
-    if (!busy && !agent.isRunning && !saveError && !queue.getSnapshot().pending.length)
-      queue.resume();
-    setShowResults(false);
+    if (!busy && !agent.isRunning && !queue.getSnapshot().pending.length) queue.resume();
     const files = w.files.filter((f) => attachments.includes(f.id));
     enqueue(
       text +
@@ -537,8 +513,7 @@ export function ChatScreen({
                       !loaded ||
                       !isReady ||
                       !!outbox.pending.length ||
-                      outbox.paused ||
-                      !!saveError,
+                      outbox.paused,
                     latestPanelId,
                     latestUserText,
                     send: sendChoice,
@@ -549,8 +524,7 @@ export function ChatScreen({
                       !busy &&
                       !agent.isRunning &&
                       !outbox.running &&
-                      !outbox.pending.length &&
-                      !saveError,
+                      !outbox.pending.length,
                     confirmedSelection: (panelId) => confirmedJevSelection(messages, panelId),
                   }}
                 >
@@ -606,51 +580,7 @@ export function ChatScreen({
             loading={replying}
           />
         )}
-        {!richThreads && (
-          <>
-            {(w.files.some((file) => file.parentId) ||
-              w.browsers.some((browser) => browser.status === "active") ||
-              !!agentWorkspace?.artifacts.length) && (
-              <Button
-                small
-                style={{ alignSelf: "flex-start", marginTop: 6 }}
-                onPress={() => setShowResults(!showResults)}
-              >
-                {showResults ? "Hide recent results" : "Recent results"}
-              </Button>
-            )}
-            {showResults && (
-              <>
-                {w.files
-                  .filter((file) => file.parentId)
-                  .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-                  .slice(0, 1)
-                  .map((file) => (
-                    <FileThreadCard key={file.id} file={file} />
-                  ))}
-                {w.browsers
-                  .filter((browser) => browser.status === "active")
-                  .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-                  .slice(0, 1)
-                  .map((browser) => (
-                    <BrowserThreadCard key={browser.id} browser={browser} />
-                  ))}
-                {[...(agentWorkspace?.artifacts || [])]
-                  .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-                  .filter(
-                    (artifact, index, items) =>
-                      items.findIndex((item) => item.kind === artifact.kind) === index,
-                  )
-                  .slice(0, 2)
-                  .reverse()
-                  .map((artifact) => (
-                    <ArtifactCard key={artifact.id} artifact={artifact} />
-                  ))}
-              </>
-            )}
-          </>
-        )}
-        {(!richThreads || selection.id === mainId) && <BackgroundUpdates />}
+        {selection.id === mainId && <BackgroundUpdates />}
         {(busy || agent.isRunning) && (
           <View
             accessibilityLabel="Agent is working"
@@ -716,18 +646,6 @@ export function ChatScreen({
         behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={keyboardPadding > 0 ? { paddingBottom: keyboardPadding } : undefined}
       >
-        <ErrorNotice error={saveError} />
-        {!!saveError && (
-          <Button
-            small
-            disabled={busy}
-            onPress={() => {
-              void saveHistory().catch((e) => setSaveError(String(e)));
-            }}
-          >
-            Retry saving conversation
-          </Button>
-        )}
         {!!outbox.pending.length && (
           <View style={{ padding: 12, gap: 6 }}>
             <Text style={s.small}>
@@ -758,7 +676,7 @@ export function ChatScreen({
             {outbox.paused && (
               <Button
                 small
-                disabled={busy || !!saveError}
+                disabled={busy}
                 onPress={() => {
                   queue.resume();
                   flush();

@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { HttpAgent } from "@ag-ui/client";
 import type { AGUIEvent } from "@ag-ui/core";
 import { Hono } from "hono";
 import type { Observable } from "rxjs";
 import { z } from "zod";
-import { agentConfigured } from "../agent.ts";
-import type { Config } from "../config.ts";
+import { agentConfigured, type Config } from "../config.ts";
 import type { Store } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { NativeThreadStore } from "../threads.ts";
@@ -134,7 +134,13 @@ export function nativeAgentRoutes(o: {
           { type: "TEXT_MESSAGE_END", messageId: latestUser.id },
         ] as AGUIEvent[])
         .catch(() => {});
-    const agent = new ConversationAgent(o.config, o.service, owner);
+    const agent =
+      o.config.agentBackend === "agui"
+        ? new HttpAgent({
+            url: o.config.agentUrl ?? "http://127.0.0.1:1/unconfigured",
+            headers: o.config.agentToken ? { Authorization: `Bearer ${o.config.agentToken}` } : {},
+          })
+        : new ConversationAgent(o.config, o.service, owner);
     const runId = input.runId ?? randomUUID();
     const controller = new AbortController();
     activeRuns.set(input.threadId, controller);

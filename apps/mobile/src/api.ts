@@ -56,17 +56,17 @@ export class RestThreadListClient {
     if (o.limit) params.set("limit", String(o.limit));
     if (o.cursor) params.set("cursor", o.cursor);
     return this.api.request<{ threads: ThreadSummary[]; nextCursor?: string | null }>(
-      `/api/copilotkit/threads?${params.toString()}`,
+      `/api/threads?${params.toString()}`,
     );
   }
   async rename(id: string, name: string) {
-    await this.api.request(`/api/copilotkit/threads/${id}`, { name }, "PATCH");
+    await this.api.request(`/api/threads/${id}`, { name }, "PATCH");
   }
   async archive(id: string) {
-    await this.api.request(`/api/copilotkit/threads/${id}/archive`, {}, "POST");
+    await this.api.request(`/api/threads/${id}/archive`, {}, "POST");
   }
   async restore(id: string) {
-    await this.api.request(`/api/copilotkit/threads/${id}`, { archived: false }, "PATCH");
+    await this.api.request(`/api/threads/${id}`, { archived: false }, "PATCH");
   }
 }
 export interface ThreadSummary {
