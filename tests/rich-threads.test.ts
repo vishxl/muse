@@ -62,9 +62,9 @@ test("a failed main-thread connection remains an error and does not create anoth
 });
 
 test("threads list scopes by authenticated owner and preserves pagination", async () => {
-  assert.equal((await app.request("/api/copilotkit/threads?agentId=default")).status, 401);
+  assert.equal((await app.request("/api/threads?agentId=default")).status, 401);
   const result = await app.request(
-    "/api/copilotkit/threads?agentId=default&userId=forged&includeArchived=true&limit=20&cursor=page-1",
+    "/api/threads?agentId=default&userId=forged&includeArchived=true&limit=20&cursor=page-1",
     { headers: headers() },
   );
   assert.equal(result.status, 200, await result.clone().text());
@@ -79,7 +79,7 @@ test("threads list scopes by authenticated owner and preserves pagination", asyn
 
 test("native and web thread rename reaches the store without accepting a forged owner", async () => {
   const created = await (await app.request("/api/main-thread", { headers: headers() })).json();
-  const preflight = await app.request(`/api/copilotkit/threads/${created.threadId}`, {
+  const preflight = await app.request(`/api/threads/${created.threadId}`, {
     method: "OPTIONS",
     headers: {
       Origin: "http://localhost:8081",
@@ -88,7 +88,7 @@ test("native and web thread rename reaches the store without accepting a forged 
     },
   });
   assert.match(preflight.headers.get("Access-Control-Allow-Methods") || "", /PATCH/);
-  const response = await app.request(`/api/copilotkit/threads/${created.threadId}`, {
+  const response = await app.request(`/api/threads/${created.threadId}`, {
     method: "PATCH",
     headers: headers(),
     body: JSON.stringify({ agentId: "default", userId: "forged", name: "Weekend plans" }),
@@ -105,7 +105,7 @@ test("native and web thread rename reaches the store without accepting a forged 
 
 test("archive is authenticated and routed to the store", async () => {
   const created = await (await app.request("/api/main-thread", { headers: headers() })).json();
-  const response = await app.request(`/api/copilotkit/threads/${created.threadId}/archive`, {
+  const response = await app.request(`/api/threads/${created.threadId}/archive`, {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({ agentId: "default" }),
@@ -147,7 +147,7 @@ test("history retains rich tool messages and provider failures remain errors", a
     },
   ] as never);
   const history = await app.request(
-    `/api/copilotkit/threads/${created.threadId}/messages?userId=forged`,
+    `/api/threads/${created.threadId}/messages?userId=forged`,
     {
       headers: headers(),
     },

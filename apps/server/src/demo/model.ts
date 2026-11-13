@@ -4,8 +4,8 @@ import {
   type ChatMessage,
   type FixtureResponse,
   getTextContent,
-  LLMock,
-} from "@copilotkit/aimock";
+} from "./aimock.ts";
+import { createDemoMock } from "./aimock.ts";
 import { z } from "zod";
 import { aquariumFixture, schoolTripFixture } from "./jev-fixture.ts";
 
@@ -613,14 +613,11 @@ export function createDemoModel(
   const firstByteDelay = options.firstByteDelay ?? options.latency ?? 1500;
   if (![latency, firstByteDelay].every((value) => Number.isFinite(value) && value >= 0))
     throw new Error("Demo model delays must be finite nonnegative milliseconds");
-  return new LLMock({
+  return createDemoMock({
     host: "127.0.0.1",
     port: options.port ?? 0,
     latency,
     chunkSize: 14,
-    strict: true,
-    logLevel: "silent",
-    journalMaxEntries: 100,
   }).on({ model: "openmuse-browser-demo" }, demoResponse, {
     streamingProfile: { ttft: firstByteDelay },
   });

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { AbstractAgent } from "@ag-ui/client";
 import type { RunAgentInput } from "@ag-ui/core";
-import type { ChatCompletionRequest, ChatMessage } from "@copilotkit/aimock";
+import type { ChatCompletionRequest, ChatMessage } from "../apps/server/src/demo/aimock.ts";
 import { z } from "zod";
 import { createDemoModel, demoModel, demoResponse } from "../apps/server/src/demo/model.ts";
 import { tanstackAgent } from "../apps/server/src/engine/tanstack-agent.ts";

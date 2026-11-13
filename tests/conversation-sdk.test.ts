@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AbstractAgent } from "@ag-ui/client";
 import { EventType } from "@ag-ui/core";
-import { AgentThreadLockedError, CopilotKitCore } from "@copilotkit/core";
 import { of, throwError } from "rxjs";
 import { ConversationQueue } from "../apps/mobile/src/conversation-queue.ts";
 import {
@@ -13,6 +12,39 @@ import {
   threadLocked,
 } from "../apps/mobile/src/conversation-run.ts";
 
+/** Local stand-in for the deleted @copilotkit/core: runs an AG-UI agent and
+ * reports observable failures (and RUN_ERROR events) through onError. */
+class AgentRunner {
+  #listeners: ((event: RunError) => void)[] = [];
+  #subscriber = {
+    onRunFailed: ({ error }: { error: Error }) => this.#emit({ error }),
+    onRunErrorEvent: ({ event }: { event: { message?: string } }) => {
+      this.#emit({ error: new Error(String(event.message)), code: replayedRunError });
+    },
+  };
+  runAgent({ agent }: { agent: AbstractAgent }) {
+    return agent.runAgent({} as never, this.#subscriber as never).catch(() => undefined);
+  }
+  connectAgent({ agent }: { agent: AbstractAgent }) {
+    return agent.connectAgent({} as never, this.#subscriber as never).catch(() => undefined);
+  }
+  #emit(event: { error: unknown; code?: string }) {
+    for (const listener of this.#listeners) listener({ ...event, context: { agentId: "default" } });
+  }
+  subscribe({ onError }: { onError: (event: RunError) => void }) {
+    this.#listeners.push(onError);
+    return { unsubscribe: () => { this.#listeners = this.#listeners.filter((l) => l !== onError); } };
+  }
+}
+
+class AgentThreadLockedError extends Error {
+  constructor(threadId: string) {
+    super(`Thread ${threadId} is locked`);
+    this.name = "AgentThreadLockedError";
+  }
+}
+type RunError = { error: unknown; code?: string; context?: { agentId?: string } };
+
 test("an emitted CopilotKit run error stops the queue even when runAgent resolves", async () => {
   let attempts = 0;
   class FailingAgent extends AbstractAgent {
@@ -22,7 +54,7 @@ test("an emitted CopilotKit run error stops the queue even when runAgent resolve
     }
   }
   const agent = new FailingAgent({ agentId: "default" });
-  const core = new CopilotKitCore({ agents__unsafe_dev_only: { default: agent } });
+  const core = new AgentRunner();
   const queue = new ConversationQueue();
   queue.enqueue({ id: "first", text: "First task" });
   queue.enqueue({ id: "second", text: "Second task" });
@@ -57,7 +89,7 @@ test("a failed turn saved in thread history does not block loading the conversat
     }
   }
   const agent = new ReplayingAgent({ agentId: "default", threadId: "thread" });
-  const core = new CopilotKitCore({ agents__unsafe_dev_only: { default: agent } });
+  const core = new AgentRunner();
   const connect = (ignore?: string[]) =>
     runConversationTurn(
       "default",
@@ -79,7 +111,7 @@ test("a connection failure still blocks loading the conversation", async () => {
     }
   }
   const agent = new UnreachableAgent({ agentId: "default", threadId: "thread" });
-  const core = new CopilotKitCore({ agents__unsafe_dev_only: { default: agent } });
+  const core = new AgentRunner();
   await assert.rejects(
     runConversationTurn(
       "default",
@@ -98,7 +130,7 @@ test("a turn refused because the thread is locked reports the lock code", async 
     }
   }
   const agent = new LockedAgent({ agentId: "default", threadId: "thread" });
-  const core = new CopilotKitCore({ agents__unsafe_dev_only: { default: agent } });
+  const core = new AgentRunner();
   await assert.rejects(
     runConversationTurn(
       "default",
