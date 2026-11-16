@@ -1211,7 +1211,10 @@ function ManagedConnectors({
     <View style={{ gap: 10, borderTopWidth: 1, borderTopColor: "#E5E7E9", paddingTop: 14 }}>
       <Text style={s.small}>Managed connection — no Google Cloud project needed</Text>
       {!configured ? (
-        <Text style={s.muted}>Ask your server admin to set COMPOSIO_API_KEY to enable this.</Text>
+        <Text style={s.muted}>
+          Add COMPOSIO_API_KEY to the server's .env file and restart it (pnpm dev) to enable managed
+          connections.
+        </Text>
       ) : (
         (accounts ?? []).map((account) => (
           <View key={account.id} style={[s.row, { gap: 10 }]}>
