@@ -1563,7 +1563,7 @@ function MonitorForm({ onDone }: { onDone: () => void }) {
           value={url}
           onChangeText={setUrl}
           autoCapitalize="none"
-          placeholder="https://example.com/product"
+          placeholder="https://nextbillion.ai/product"
         />
       )}
       <Text style={[s.small, { marginBottom: 10 }]}>Notify me when</Text>

@@ -112,7 +112,7 @@ test("real E2B desktop runs commands, opens GUI apps, streams, acts, persists fi
     // A backgrounded GUI app must not hold the command open, and must keep running.
     const before = Date.now();
     const gui = await post("/commands", {
-      command: "firefox-esr https://copilotkit.ai >/dev/null 2>&1 &",
+      command: "firefox-esr https://example.com >/dev/null 2>&1 &",
     });
     assert.equal(gui.status, "succeeded", JSON.stringify(gui));
     assert.ok(Date.now() - before < 15000, "the GUI app held the command open");

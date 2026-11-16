@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { AbstractAgent } from "@ag-ui/client";
 import type { RunAgentInput } from "@ag-ui/core";
 import { z } from "zod";
-import type { ChatCompletionRequest, ChatMessage } from "../apps/server/src/demo/aimock.ts";
+import type { ChatCompletionRequest, ChatMessage } from "../apps/server/src/demo/demo-mock.ts";
 import { createDemoModel, demoModel, demoResponse } from "../apps/server/src/demo/model.ts";
 import { tanstackAgent } from "../apps/server/src/engine/tanstack-agent.ts";
 import { defineTool } from "../apps/server/src/seams.ts";
@@ -435,18 +435,18 @@ test("demo only summarizes browser evidence belonging to the current user turn",
         truncated: false,
       }),
     },
-    { role: "user", content: "Now summarize https://copilotkit.ai" },
+    { role: "user", content: "Now summarize https://example.com" },
   ];
   const reply = demoResponse(request(history));
   assert.ok("toolCalls" in reply && reply.toolCalls);
   assert.equal(reply.toolCalls[0].name, "browse_web");
-  assert.deepEqual(JSON.parse(reply.toolCalls[0].arguments), { url: "https://copilotkit.ai" });
+  assert.deepEqual(JSON.parse(reply.toolCalls[0].arguments), { url: "https://example.com" });
 });
 
 test("demo reports missing or failed browser evidence without inventing a summary", () => {
   const reply = demoResponse(
     request([
-      { role: "user", content: "Summarize copilotkit.ai" },
+      { role: "user", content: "Summarize example.com" },
       {
         role: "tool",
         tool_call_id: "call_openmuse_demo_browse_failure",
@@ -459,7 +459,7 @@ test("demo reports missing or failed browser evidence without inventing a summar
   assert.ok(!("toolCalls" in reply));
 });
 
-test("AI Mock drives the real TanStack BuiltInAgent through two browser tool rounds", async () => {
+test("The demo mock drives the real TanStack BuiltInAgent through two browser tool rounds", async () => {
   const previousBase = process.env.OPENAI_BASE_URL;
   const previousKey = process.env.OPENAI_API_KEY;
   const mock = createDemoModel({ latency: 0 });
@@ -481,10 +481,10 @@ test("AI Mock drives the real TanStack BuiltInAgent through two browser tool rou
           return {
             sessionId: randomUUID(),
             url,
-            title: url.includes("ycombinator") ? "Hacker News" : "CopilotKit",
+            title: url.includes("ycombinator") ? "Hacker News" : "Example Domain",
             text: url.includes("ycombinator")
               ? "Hacker News\n1.\t\n\tTest headline returned only by this tool\n2. Another observed headline\n3.\nA third observed headline"
-              : "CopilotKit connects your application to agents using the observed test tool response.",
+              : "Example Domain: This domain is for use in illustrative examples in documents, without prior coordination or asking for permission.",
             truncated: false,
           };
         },
@@ -530,7 +530,7 @@ test("AI Mock drives the real TanStack BuiltInAgent through two browser tool rou
     agent.addMessage({
       id: randomUUID(),
       role: "user",
-      content: "Summarize https://copilotkit.ai",
+      content: "Summarize https://example.com",
     });
     const second = await agent.runAgent();
     assert.deepEqual(errors, []);
@@ -538,7 +538,7 @@ test("AI Mock drives the real TanStack BuiltInAgent through two browser tool rou
       second.newMessages.map((message) => ("content" in message ? message.content : "")).join(" "),
       /observed test tool response/,
     );
-    assert.deepEqual(visited, ["https://news.ycombinator.com", "https://copilotkit.ai"]);
+    assert.deepEqual(visited, ["https://news.ycombinator.com", "https://example.com"]);
     assert.equal(mock.getRequests().length, 4);
   } finally {
     if (previousBase === undefined) delete process.env.OPENAI_BASE_URL;

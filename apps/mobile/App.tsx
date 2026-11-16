@@ -11,7 +11,7 @@ import {
   SquareCheck,
   X,
 } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Component, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -65,6 +65,35 @@ const titles: Partial<Record<Section, { title: string; subtitle: string }>> = {
   browser: { title: "Browser", subtitle: "Your connected browsing sessions." },
   files: { title: "Files", subtitle: "Documents, forms and filled copies." },
 };
+/** A render crash anywhere must show its error, never a blank screen. */
+class CrashBoundary extends Component<{ children: ReactNode }, { error?: Error }> {
+  state: { error?: Error } = {};
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <SafeAreaView
+        style={{
+          flex: 1,
+          backgroundColor: colors.canvas,
+          justifyContent: "center",
+          alignItems: "center",
+          padding: 24,
+          gap: 16,
+        }}
+      >
+        <Mascot size={56} />
+        <Text style={[s.title, { textAlign: "center" }]}>Something broke on this screen.</Text>
+        <Text style={[s.small, { textAlign: "center" }]} numberOfLines={6}>
+          {this.state.error.message || String(this.state.error)}
+        </Text>
+        <Button onPress={() => this.setState({ error: undefined })}>Try again</Button>
+      </SafeAreaView>
+    );
+  }
+}
 export default function App() {
   const [token, setToken] = useState("");
   const [accessKey, setAccessKey] = useState("");
@@ -88,6 +117,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style="dark" />
+      <CrashBoundary>
       {token ? (
         <WorkspaceApp token={token} />
       ) : (
@@ -132,6 +162,7 @@ export default function App() {
           </View>
         </SafeAreaView>
       )}
+      </CrashBoundary>
     </SafeAreaProvider>
   );
 }

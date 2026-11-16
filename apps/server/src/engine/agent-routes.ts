@@ -95,7 +95,7 @@ function sse(events: AsyncIterable<unknown>): Response {
 
 /**
  * Native agent run API over the local runner and thread store (§G.3). Replaces
- * the CopilotKit runtime routes: `POST /run` streams a turn as SSE, `POST
+ * the AG-UI routes: `POST /run` streams a turn as SSE, `POST
  * /connect` replays a thread's saved event log, `POST /stop/:threadId` aborts
  * an active run. Owner scoping comes from `auth.owner`, not a client-supplied
  * userId. Run events persist to the thread store as they stream, so replay
@@ -126,6 +126,13 @@ export function nativeAgentRoutes(o: {
     // Persist the new user message as its TEXT_MESSAGE_START/CONTENT bracket pair
     // so replay (fold) reconstructs it like any assistant message.
     const latestUser = input.messages.at(-1);
+    // Name unnamed threads from their first user message — "Untitled conversation"
+    // is worse than a plain truncation of what the user asked.
+    const thread = await threads.get(owner, input.threadId);
+    if (!thread?.name && typeof latestUser?.content === "string" && latestUser.content.trim()) {
+      const name = latestUser.content.trim().replace(/\s+/g, " ").slice(0, 60);
+      await threads.rename(owner, input.threadId, name).catch(() => {});
+    }
     if (latestUser && typeof latestUser.content === "string")
       await threads
         .append(owner, input.threadId, [

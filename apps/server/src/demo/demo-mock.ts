@@ -1,5 +1,5 @@
 // Local OpenAI-compatible mock server for the recorded demo (replaces
-// @copilotkit/aimock's LLMock). Serves POST /v1/chat/completions as SSE,
+// Local OpenAI-compatible mock server for the recorded demo (the handoff's step 6). Serves POST /v1/chat/completions as SSE,
 // streaming one fixture response per registered model.
 // ponytail: one fixture per model, no content-parts, no chaos, no recording.
 // If a demo needs streaming fixtures, add a second `on()` argument.

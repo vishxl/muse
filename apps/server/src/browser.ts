@@ -101,6 +101,7 @@ export class BrowserService {
           ? payload.error.message
           : "Browser request failed",
         502,
+        typeof payload?.error?.code === "string" ? payload.error.code : undefined,
       );
     }
     return response;
@@ -145,12 +146,31 @@ export class BrowserService {
       return await this.save(owner, await response.json(), id);
     } catch (error) {
       signal?.throwIfAborted();
+      // The worker caps concurrent Chromium sessions. Sessions from finished or
+      // crashed runs linger idle, so free the owner's stale ones and retry once
+      // before reporting the limit.
+      if (error instanceof AppError && error.code === "SESSION_LIMIT") {
+        await this.closeStale(owner, id, signal);
+        const response = await this.request("/sessions", { id, url: target }, signal);
+        return await this.save(owner, await response.json(), id);
+      }
       await this.save(
         owner,
         { ...value, url: target, status: "error", updatedAt: new Date().toISOString() },
         id,
       );
       throw error;
+    }
+  }
+
+  /** Close the owner's browser sessions idle for over 10 minutes, keeping `keepId`. */
+  private async closeStale(owner: string, keepId: string, signal?: AbortSignal) {
+    const cutoff = Date.now() - 10 * 60_000;
+    const sessions = await this.db.list<BrowserSession>(owner, "browsers");
+    for (const session of sessions) {
+      if (session.id === keepId || session.status === "closed") continue;
+      if (new Date(session.updatedAt).getTime() > cutoff) continue;
+      await this.close(owner, session.id).catch(() => {});
     }
   }
   reopen(owner: string, id: string, url?: string, signal?: AbortSignal) {

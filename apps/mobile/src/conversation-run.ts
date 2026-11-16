@@ -6,7 +6,7 @@ export const replayedRunError = "agent_run_error_event";
 /** The thread is busy with another run, so the server refused this one before starting it. */
 export const threadLocked = "agent_thread_locked";
 
-/** CopilotKit reports a lock as agent_thread_locked, then again as agent_run_failed. */
+/** The agent reports a lock as agent_thread_locked, then again as agent_run_failed. */
 export function isThreadLocked(event: Pick<RunError, "error" | "code">) {
   return (
     event.code === threadLocked ||
@@ -14,7 +14,7 @@ export function isThreadLocked(event: Pick<RunError, "error" | "code">) {
   );
 }
 
-/** A failed turn, carrying the CopilotKit error code that reported it. */
+/** A failed turn, carrying the AG-UI error code that reported it. */
 export class ConversationTurnError extends Error {
   constructor(
     readonly cause: Error,
@@ -37,7 +37,7 @@ export function showsRunError(
   return true;
 }
 
-/** CopilotKit emits run failures through onError even when runAgent resolves. */
+/** The agent client emits run failures through onError even when the run resolves. */
 export async function runConversationTurn(
   agentId: string,
   execute: () => Promise<unknown>,
@@ -49,7 +49,7 @@ export async function runConversationTurn(
     if (event.context?.agentId && event.context.agentId !== agentId) return;
     if (event.code && ignore.includes(event.code)) return;
     const error = event.error instanceof Error ? event.error : new Error(String(event.error));
-    // The first report is the specific one; CopilotKit follows it with a generic agent_run_failed.
+    // The first report is the specific one; the agent follows it with a generic agent_run_failed.
     failure ??= new ConversationTurnError(error, isThreadLocked(event) ? threadLocked : event.code);
   });
   try {

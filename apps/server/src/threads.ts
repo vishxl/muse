@@ -51,7 +51,7 @@ function parseCursor(cursor: string | undefined) {
 
 /**
  * Native thread persistence on the existing `records` table. Replaces hosted
- * CopilotKit Intelligence: threads live on the server's own database, scoped
+ * Threads live on the server's own database, scoped
  * by owner, with the AG-UI event log folded to messages for replay.
  */
 export class NativeThreadStore {

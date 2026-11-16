@@ -12,7 +12,7 @@ import {
   threadLocked,
 } from "../apps/mobile/src/conversation-run.ts";
 
-/** Local stand-in for the deleted @copilotkit/core: runs an AG-UI agent and
+/** Local stand-in for the deleted SDK: runs an AG-UI agent and
  * reports observable failures (and RUN_ERROR events) through onError. */
 class AgentRunner {
   #listeners: ((event: RunError) => void)[] = [];
@@ -49,7 +49,7 @@ class AgentThreadLockedError extends Error {
 }
 type RunError = { error: unknown; code?: string; context?: { agentId?: string } };
 
-test("an emitted CopilotKit run error stops the queue even when runAgent resolves", async () => {
+test("an emitted run error stops the queue even when runAgent resolves", async () => {
   let attempts = 0;
   class FailingAgent extends AbstractAgent {
     run() {

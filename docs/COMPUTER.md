@@ -1,6 +1,6 @@
 # The agent computer
 
-OpenMuse combines a persistent browser with an optional Linux workspace for commands and files. The app and CopilotKit tools use the same authenticated computer service, so you can inspect what the agent ran and continue working with its results.
+OpenMuse combines a persistent browser with an optional Linux workspace for commands and files. The app and its tools use the same authenticated computer service, so you can inspect what the agent ran and continue working with its results.
 
 ## Start the Linux workspace
 
@@ -57,7 +57,7 @@ How it maps to the Docker contract:
 - **One sandbox per owner and deployment**, found by sandbox metadata across your whole E2B team. That is why `COMPUTER_DEPLOYMENT_ID` is required for this provider: two installs with the same id would share a sandbox. The app refuses to attach to a sandbox whose metadata, template or lifecycle it did not set.
 - **`/workspace` persists; processes do not.** Stop is a filesystem-only pause: every command and desktop app ends, and files are kept. After 15 idle minutes the sandbox pauses the same way. Commands and file operations count as activity; working inside the desktop does not. Opening the Desktop tab keeps the computer awake for 30 minutes, and the tab extends that every 2 minutes while it is visible, for up to an hour. A desktop opened in another browser tab or from the mobile app pauses about 30 minutes after the last refresh, so come back to the Desktop tab to extend it. Start resumes the sandbox and relaunches the desktop session. A paused sandbox is kept until you delete it; deleting it in the E2B dashboard deletes its `/workspace`.
 - **Commands** run as the template's `user` account (uid 1000) in `/workspace`, with the same 30-second limit, exit code 124 on timeout and 128 KB output cap. File operations reuse `apps/computer/files.py` over stdin.
-- **GUI apps from the terminal.** Commands run with `DISPLAY=:0`, so `firefox-esr https://copilotkit.ai >/dev/null 2>&1 &` opens on the desktop. Output is collected into temporary files, so a backgrounded app does not keep the command open, and it keeps running after the command returns. Discard a background app's output as shown: otherwise it keeps writing to a deleted temporary file for as long as it runs. A command whose output passes 32 MB is stopped.
+- **GUI apps from the terminal.** Commands run with `DISPLAY=:0`, so `firefox-esr https://news.ycombinator.com >/dev/null 2>&1 &` opens on the desktop. Output is collected into temporary files, so a backgrounded app does not keep the command open, and it keeps running after the command returns. Discard a background app's output as shown: otherwise it keeps writing to a deleted temporary file for as long as it runs. A command whose output passes 32 MB is stopped.
 - **Command history is per provider.** Receipts from the Docker computer are not shown for the desktop, and the other way around.
 
 #### The agent sees and drives the desktop

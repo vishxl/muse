@@ -8,7 +8,7 @@ import {
   RefreshCw,
   Settings2,
 } from "lucide-react-native";
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { RestThreadListClient, type ThreadSummary } from "./api";
 import { Button, colors, ErrorNotice, Field, LinkRow, Sheet, s } from "./ui";
@@ -98,7 +98,8 @@ export function useMuseThread() {
 /** The thread list, replacing the hosted `useThreads` hook. */
 function useThreadList() {
   const { api } = useWorkspace();
-  const client = new RestThreadListClient(api);
+  // Memoized: a fresh client each render would re-trigger the list effect below forever.
+  const client = useMemo(() => new RestThreadListClient(api), [api]);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [isLoading, setLoading] = useState(false);

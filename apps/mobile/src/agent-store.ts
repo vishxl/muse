@@ -125,7 +125,7 @@ export function applyEvent(messages: Message[], event: AgentEvent): Message[] {
 
 /**
  * One conversation's client state: the message list, run lifecycle, and the
- * SSE transport calls. Replaces the CopilotKit headless agent for OpenMuse.
+ * SSE transport calls. The local AG-UI agent client for OpenMuse.
  */
 export class ConversationAgent {
   private listeners = new Set<AgentListener>();
@@ -275,7 +275,7 @@ export class ConversationAgent {
   async detachActiveRun(): Promise<void> {}
 }
 
-/** Thread list over the native REST routes; replaces the CopilotKit useThreads. */
+/** Thread list over the native REST routes. */
 export class RestThreadList implements ThreadListClient {
   constructor(private readonly api: MuseApi) {}
 

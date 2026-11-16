@@ -450,8 +450,8 @@ export function ChatScreen({
                   action: () => enqueue("Check out Hacker News for cool stuff"),
                 },
                 {
-                  text: "Summarize copilotkit.ai",
-                  action: () => enqueue("Summarize copilotkit.ai"),
+                  text: "Summarize nextbillion.ai",
+                  action: () => enqueue("Summarize nextbillion.ai"),
                 },
                 { text: "Keep an eye on a website", action: () => navigate("goals") },
               ].map((item) => (
@@ -541,15 +541,23 @@ export function ChatScreen({
                           candidate.role === "tool" && candidate.toolCallId === toolCall.id,
                       );
                       const Card = toolCards[toolCall.function.name];
+                      // Tool args stream in as deltas, so they are often partial JSON
+                      // mid-run; a bad payload must render as "loading", never throw.
+                      const parse = (value: string | undefined): unknown => {
+                        if (!value) return undefined;
+                        try {
+                          return JSON.parse(value);
+                        } catch {
+                          return undefined;
+                        }
+                      };
                       return (
                         <View key={toolCall.id}>
                           {Card ? (
                             <Card
                               toolCallId={toolCall.id}
-                              args={JSON.parse(toolCall.function.arguments || "{}")}
-                              result={
-                                toolMessage?.content ? JSON.parse(toolMessage.content) : undefined
-                              }
+                              args={parse(toolCall.function.arguments) ?? {}}
+                              result={parse(toolMessage?.content)}
                               loading={!toolMessage}
                             />
                           ) : (

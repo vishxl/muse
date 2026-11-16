@@ -95,7 +95,7 @@ for (const checkpoint of ["artifact", "cache"] as const) {
   });
 }
 
-test("CopilotKit model worker executes server tools and persists the confirmed outcome", async (t) => {
+test("model worker executes server tools and persists the confirmed outcome", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "openmuse-model-"));
   const db = await createStore();
   const calls: { name: string; arguments: object }[] = [

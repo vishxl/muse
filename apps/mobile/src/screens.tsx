@@ -867,7 +867,7 @@ export function BrowserScreen() {
             onChangeText={setUrl}
             onSubmitEditing={() => void create()}
             autoCapitalize="none"
-            placeholder="https://example.com"
+            placeholder="https://nextbillion.ai"
             placeholderTextColor={colors.muted}
             style={[s.input, { flex: 1 }]}
           />

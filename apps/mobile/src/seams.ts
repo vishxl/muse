@@ -19,7 +19,7 @@ export interface Page<T> {
   cursor?: string;
 }
 
-// Client: replaces useAgent/copilotkit.*.
+// Client: the AG-UI agent client.
 // Callers: chat.tsx:287-455. Adapter: new file next to api.ts.
 export interface ClientTransport {
   run(threadId: string, msg: unknown, signal: AbortSignal): AsyncIterable<unknown>;

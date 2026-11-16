@@ -15,7 +15,9 @@ export interface RateLimitStoreOptions {
 
 export function createRateLimitStore(options: RateLimitStoreOptions = {}) {
   const windowMs = options.windowMs ?? 60_000;
-  const maxRequests = options.maxRequests ?? 120;
+  // ponytail: 120/min starved the web app's own polling (3s workspace poll) with
+  // two tabs open; 600 keeps DoS headroom without self-throttling a single owner.
+  const maxRequests = options.maxRequests ?? 600;
   const maxEntries = options.maxEntries ?? 10_000;
   const entries = new Map<string, RateLimitEntry>();
 

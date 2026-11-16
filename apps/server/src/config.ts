@@ -64,7 +64,7 @@ export type ComputerProvider = "docker" | "e2b-desktop";
 /** Pinned so live rankings do not shift when TypeSafe moves the `jev-latest` alias. */
 export const defaultJevModel = "jev-1.13.0";
 
-// Native threads replaced hosted CopilotKit Intelligence; the key is no longer required.
+// Threads live in the server's own database; no external key is required.
 export function required(name: string, message: string, value = process.env[name]): string {
   if (!value?.trim()) throw new Error(message);
   return value.trim();

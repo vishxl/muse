@@ -40,8 +40,8 @@ export interface AgentRunner {
   run(input: RunInput, signal: AbortSignal): AsyncIterable<BaseEvent>;
 }
 
-// Server: replaces CopilotKitIntelligence.
-// Callers: app.ts:227 (/api/main-thread) and the copilotkit/threads routes.
+// Server: the thread store.
+// Callers: app.ts:227 (/api/main-thread) and the /api/threads routes.
 // Adapter: app.ts + db.ts (conversation-settings, conversations).
 export interface ThreadStore {
   getOrCreate(o: { threadId: string; owner: string }): Promise<Thread>;

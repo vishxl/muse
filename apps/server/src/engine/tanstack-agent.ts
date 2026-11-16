@@ -15,7 +15,7 @@ import { MODEL_MAX_RETRIES } from "../config.ts";
 import type { RunInput, ToolDef } from "../seams.ts";
 
 // Same "provider/model" strings, env vars and base URL formats as the AI SDK resolver in
-// @copilotkit/runtime. Each provider SDK retries transient failures up to MODEL_MAX_RETRIES times.
+// the former runtime. Each provider SDK retries transient failures up to MODEL_MAX_RETRIES times.
 function adapter(spec: string) {
   const [, provider = "", model = ""] = spec.trim().match(/^([^/:]*)[/:](.*)$/) ?? [];
   if (!provider || !model.trim())
@@ -68,7 +68,7 @@ export function unknownProvider(
   );
 }
 
-/** Mirror of convertInputToTanStackAI in @copilotkit/runtime (minus state tools). */
+/** Mirrors convertInputToTanStackAI in the former runtime (minus state tools). */
 function convertInput(input: RunInput): { messages: AgUiMessage[]; systemPrompts: string[] } {
   const chatRoles = new Set(["user", "assistant", "tool"]);
   const messages = (input.messages as AgUiMessage[])

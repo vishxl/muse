@@ -211,7 +211,7 @@ export function ComputerSheet() {
                 label="Website address"
                 value={url}
                 onChangeText={setUrl}
-                placeholder="https://example.com"
+                placeholder="https://nextbillion.ai"
                 autoCapitalize="none"
                 keyboardType="url"
                 onSubmitEditing={() => void create()}
