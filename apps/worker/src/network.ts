@@ -88,9 +88,13 @@ export async function validatePublicUrl(
       clearTimeout(timer);
     }
   }
-  if (addresses.length === 0 || addresses.some((entry) => !isPublicIp(entry.address)))
-    throw blocked();
-  const selected = addresses.find((entry) => entry.family === 4) ?? addresses[0];
+  // DNS64/NAT64 synthesizes IPv6 addresses from the hostname's real records
+  // under the well-known 64:ff9b::/96 prefix (VPN and carrier DNS setups do
+  // this). They are artifacts for the same host, not rebinding records, and
+  // would otherwise block every site for users behind such resolvers.
+  const real = addresses.filter((entry) => !entry.address.toLowerCase().startsWith("64:ff9b::"));
+  if (real.length === 0 || real.some((entry) => !isPublicIp(entry.address))) throw blocked();
+  const selected = real.find((entry) => entry.family === 4) ?? real[0];
   if (!selected) throw blocked();
   return { url, address: selected.address, family: selected.family };
 }

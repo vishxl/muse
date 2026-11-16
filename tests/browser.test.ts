@@ -553,6 +553,31 @@ test("browser rejects DNS answers containing any private address and pins public
   assert.equal(result.url.href, "https://example.com/a");
 });
 
+test("DNS64/NAT64 synthesized addresses beside real records do not block the site", async () => {
+  // A resolver behind NAT64/DNS64 (VPN, carrier) returns 64:ff9b::/96 copies
+  // of the host's real addresses first; they are artifacts, not rebinding.
+  const result = await validatePublicUrl("https://nextbillion.ai/", async () => [
+    { address: "64:ff9b::ac43:cb08", family: 6 },
+    { address: "104.21.93.26", family: 4 },
+  ]);
+  assert.equal(result.address, "104.21.93.26");
+  // A hostname resolving ONLY to NAT64 forms is still blocked (no real target).
+  await assert.rejects(
+    validatePublicUrl("https://example.com", async () => [
+      { address: "64:ff9b::ac43:cb08", family: 6 },
+    ]),
+    { code: "BLOCKED_URL" },
+  );
+  // Genuine private records keep blocking even beside public ones.
+  await assert.rejects(
+    validatePublicUrl("https://example.com", async () => [
+      { address: "104.21.93.26", family: 4 },
+      { address: "127.0.0.1", family: 4 },
+    ]),
+    { code: "BLOCKED_URL" },
+  );
+});
+
 test("worker protects all controls, validates before launch, and health reveals no sessions", async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "openmuse-worker-"));
   const savedId = "00000000-0000-4000-8000-000000000002";

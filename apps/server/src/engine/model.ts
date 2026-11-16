@@ -4,6 +4,7 @@ import { EventType, type RunAgentInput } from "@ag-ui/core";
 import { z } from "zod";
 import type { AgentTask } from "../../../../packages/domain/src/agent.ts";
 import { emailDraftSchema, eventDraftSchema } from "../../../../packages/domain/src/index.ts";
+import { webAddress } from "../browser.ts";
 import { computerInstructions, computerTools } from "../computer-tools.ts";
 import { defineTool } from "../seams.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
@@ -255,11 +256,11 @@ export async function executeModelTask(
           tool(
             "read_web",
             "Read a public webpage in the agent browser",
-            z.object({ url: z.url() }),
+            z.object({ url: z.string().min(1).max(4096) }),
             async ({ url }) => {
               const page = await service.browser.observe(
                 owner,
-                url,
+                webAddress(url),
                 typeof task.state.browserId === "string" ? task.state.browserId : undefined,
                 ctx.signal,
               );

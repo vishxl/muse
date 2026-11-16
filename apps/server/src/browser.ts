@@ -37,6 +37,31 @@ function assertSessionId(id: string): void {
   if (!BROWSER_SESSION_ID.test(id)) throw new AppError("Browser session not found", 404);
 }
 
+/**
+ * Accept bare hosts ("nextbillion.ai") like the address bar does, and
+ * normalize to an absolute HTTP(S) URL. Chat tools use this so the model is
+ * never punished for the URL form a person would type.
+ */
+export function webAddress(value: string): string {
+  const input = value.trim();
+  try {
+    const url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(input) ? input : `https://${input}`);
+    if (
+      !["https:", "http:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      /\s/.test(input)
+    )
+      throw new Error("Invalid address");
+    return url.href;
+  } catch {
+    throw new AppError(
+      "Invalid web address: only public HTTP(S) URLs like https://nextbillion.ai can be read",
+      422,
+    );
+  }
+}
+
 export class BrowserService {
   private readonly queues = new Map<string, Promise<unknown>>();
   private health?: { checkedAt: number; reachable: Promise<boolean> };

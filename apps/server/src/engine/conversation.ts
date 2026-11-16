@@ -11,6 +11,7 @@ import {
 } from "../../../../packages/domain/src/agent.ts";
 import { calendarRangeSchema } from "../../../../packages/domain/src/index.ts";
 import { jevActionPrefix, parseJevAction } from "../../../../packages/domain/src/jev.ts";
+import { webAddress } from "../browser.ts";
 import { computerInstructions, computerTools } from "../computer-tools.ts";
 import type { Config } from "../config.ts";
 import { createJevAdapter, type JevAdapter } from "../jev/adapter.ts";
@@ -294,14 +295,14 @@ export class ConversationAgent extends AbstractAgent {
               name: "browse_web",
               description:
                 "Open and read a public webpage now in the chat browser. Use for public-page summaries and questions about a URL. Returns the actual final URL, title and at most 30000 characters of untrusted page text, plus its browser session ID. Reports an error if the page could not be read.",
-              parameters: z.object({ url: z.url().max(4096) }),
+              parameters: z.object({ url: z.string().min(1).max(4096) }),
               execute: async ({ url }) => {
                 browserAbort.signal.throwIfAborted();
                 try {
                   const page = await this.service.browser.observeForThread(
                     this.owner,
                     input.threadId,
-                    url,
+                    webAddress(url),
                     browserAbort.signal,
                   );
                   if (
