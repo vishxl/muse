@@ -117,6 +117,16 @@ export interface AgentArtifact {
   data: Record<string, unknown>;
   createdAt: string;
 }
+export interface Routine {
+  id: string;
+  taskId: string;
+  title: string;
+  prompt: string;
+  intervalMinutes: number;
+  status: "active" | "paused";
+  nextRunAt: string;
+  createdAt: string;
+}
 export interface AgentNotification {
   id: string;
   taskId?: string;

@@ -14,6 +14,7 @@ import {
   type Idea,
   type Monitor,
   monitorInputSchema,
+  type Routine,
   type RunEvent,
 } from "../../../../packages/domain/src/agent.ts";
 import type {
@@ -415,6 +416,91 @@ export class AgentService {
     const saved = await this.db.setMilestoneDone<Goal>(owner, goalId, milestoneId, done);
     if (!saved) throw new AppError("Goal or milestone not found", 404);
     return saved;
+  }
+  /** A routine runs one delegated task on a schedule, forever, until paused. */
+  async createRoutine(
+    owner: string,
+    raw: { title: string; prompt: string; intervalMinutes: number },
+    idempotencyKey?: string,
+  ) {
+    const input = z
+      .object({
+        title: z.string().trim().min(1).max(160),
+        prompt: z.string().trim().min(1).max(12000),
+        intervalMinutes: z
+          .number()
+          .int()
+          .min(5)
+          .max(60 * 24 * 30),
+      })
+      .parse(raw);
+    const id = idempotencyKey ? hash(`routine:${idempotencyKey}`) : randomUUID();
+    const existing = await this.db.get<Routine>(owner, "routines", id);
+    if (existing) return existing;
+    const task = await this.createTask(
+      owner,
+      {
+        kind: "agent",
+        title: input.title,
+        prompt: input.prompt,
+        input: { routineId: id },
+      },
+      `routine-task:${id}`,
+      true,
+    );
+    const routine: Routine = {
+      id,
+      taskId: task.id,
+      title: input.title,
+      prompt: input.prompt,
+      intervalMinutes: input.intervalMinutes,
+      status: "active",
+      nextRunAt: date(),
+      createdAt: date(),
+    };
+    await this.db.insertIfAbsent(owner, "routines", routine);
+    // Un-hold the task now that the routine record exists.
+    await this.control(owner, task.id, "resume").catch(() => {});
+    return routine;
+  }
+  /** Edit prompt/interval, or pause/resume. A paused routine stops rescheduling. */
+  async updateRoutine(
+    owner: string,
+    id: string,
+    patch: { prompt?: string; intervalMinutes?: number; status?: "active" | "paused" },
+  ) {
+    const routine = await this.db.get<Routine>(owner, "routines", id);
+    if (!routine) throw new AppError("Routine not found", 404);
+    const next: Routine = {
+      ...routine,
+      ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
+      ...(patch.intervalMinutes !== undefined
+        ? { intervalMinutes: Math.max(5, patch.intervalMinutes) }
+        : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      nextRunAt: patch.status === "active" ? date() : routine.nextRunAt,
+    };
+    await this.db.put(owner, "routines", next);
+    const task = await this.getTask(owner, routine.taskId);
+    if (patch.status === "paused" && !terminal.has(task.status) && task.status !== "paused")
+      await this.control(owner, routine.taskId, "pause").catch(() => {});
+    if (patch.status === "active" && task.status === "paused")
+      await this.control(owner, routine.taskId, "resume").catch(() => {});
+    // Prompt edits reach the next run through the routine record, not the task.
+    if (patch.prompt !== undefined)
+      await this.db.compareAndSwap(owner, "tasks", routine.taskId, {}, { prompt: patch.prompt });
+    return next;
+  }
+  /** Stop a routine and cancel its task; past runs stay inspectable. */
+  async deleteRoutine(owner: string, id: string) {
+    const routine = await this.db.get<Routine>(owner, "routines", id);
+    if (!routine) throw new AppError("Routine not found", 404);
+    await this.db.remove(owner, "routines", id);
+    await this.control(owner, routine.taskId, "cancel").catch(() => {});
+    return { stopped: true };
+  }
+  async listRoutines(owner: string) {
+    return this.db.list<Routine>(owner, "routines");
   }
   async createMonitor(owner: string, raw: unknown, idempotencyKey?: string) {
     const input = monitorInputSchema.parse(raw);
@@ -975,6 +1061,28 @@ export class AgentService {
     if (["failed", "cancelled", "needs_attention"].includes(task.status)) {
       const browserId = task.state.browserId;
       if (typeof browserId === "string") await this.browser.close(owner, browserId).catch(() => {});
+    }
+    // A routine's run requeues itself for the next interval; waiting and parked
+    // states keep the task inspectable until the user or a resume moves it.
+    if (typeof task.input.routineId === "string" && task.input.routineId) {
+      const routine = await this.db.get<Routine>(owner, "routines", task.input.routineId);
+      if (routine?.status === "active" && !parked.has(task.status)) {
+        await this.db.compareAndSwap(
+          owner,
+          "tasks",
+          task.id,
+          { status: task.status, leaseId: task.leaseId ?? null },
+          {
+            status: "scheduled",
+            nextRunAt: new Date(Date.now() + routine.intervalMinutes * 60000).toISOString(),
+            leaseId: null,
+            leaseUntil: null,
+            error: null,
+            updatedAt: date(),
+          },
+        );
+      }
+      return; // routine notifications stay quiet; the run log is the record
     }
     if (task.status === "succeeded") {
       await this.notify(
