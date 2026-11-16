@@ -54,13 +54,20 @@ class ObservableQueue implements AsyncIterable<AGUIEvent> {
 const runInputSchema = z.object({
   threadId: z.string().min(1).max(200),
   runId: z.string().min(1).max(200).optional(),
+  // The replayed history carries tool calls on assistant messages and
+  // toolCallId on tool results; stripping them (zod's default with unknown
+  // keys) made every follow-up turn fail with "tool messages must include a
+  // non-empty string tool_call_id". Passthrough keeps the pairing intact;
+  // convertInput sanitizes orphaned or empty ids before the provider call.
   messages: z
     .array(
-      z.object({
-        id: z.string(),
-        role: z.string(),
-        content: z.unknown().optional(),
-      }),
+      z
+        .object({
+          id: z.string(),
+          role: z.string(),
+          content: z.unknown().optional(),
+        })
+        .passthrough(),
     )
     .max(1000),
 });

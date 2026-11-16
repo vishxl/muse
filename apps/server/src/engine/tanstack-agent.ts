@@ -71,8 +71,23 @@ export function unknownProvider(
 /** Mirrors convertInputToTanStackAI in the former runtime (minus state tools). */
 function convertInput(input: RunInput): { messages: AgUiMessage[]; systemPrompts: string[] } {
   const chatRoles = new Set(["user", "assistant", "tool"]);
-  const messages = (input.messages as AgUiMessage[])
-    .filter((m) => chatRoles.has(m.role))
+  const raw = (input.messages as AgUiMessage[]).filter((m) => chatRoles.has(m.role));
+  // Call ids the replayed history can actually pair a tool result with. A tool
+  // message whose call id is missing or unknown makes the provider reject the
+  // whole turn ("tool messages must include a non-empty string tool_call_id",
+  // 400) — so orphaned results are dropped and empty ids are never forwarded.
+  const knownCalls = new Set<string>();
+  for (const m of raw)
+    if (m.role === "assistant" && Array.isArray(m.toolCalls))
+      for (const call of m.toolCalls)
+        if (call && typeof call === "object" && typeof call.id === "string" && call.id)
+          knownCalls.add(call.id);
+  const messages = raw
+    .filter(
+      (m) =>
+        m.role !== "tool" ||
+        (typeof m.toolCallId === "string" && m.toolCallId && knownCalls.has(m.toolCallId)),
+    )
     .map((m): AgUiMessage => {
       const msg = {
         id: m.id,
@@ -82,8 +97,8 @@ function convertInput(input: RunInput): { messages: AgUiMessage[]; systemPrompts
       if (m.role === "assistant" && "toolCalls" in m && m.toolCalls) {
         (msg as { toolCalls: unknown }).toolCalls = m.toolCalls;
       }
-      if (m.role === "tool" && "toolCallId" in m) {
-        (msg as { toolCallId: string }).toolCallId = (m as { toolCallId: string }).toolCallId;
+      if (m.role === "tool" && typeof m.toolCallId === "string" && m.toolCallId) {
+        (msg as { toolCallId: string }).toolCallId = m.toolCallId;
       }
       return msg;
     });
