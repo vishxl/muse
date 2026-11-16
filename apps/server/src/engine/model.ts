@@ -598,10 +598,12 @@ export async function executeModelTask(
   if (runError) throw new Error(runError);
   if (text) await ctx.event("step", "Agent update", text.slice(0, 12000));
   if (outcome) return outcome;
-  // The run ended without finish_task. One automatic follow-up asking the agent
-  // to report completion, state a blocker, or continue — then park for you.
-  const nudges = Number(task.state.completionNudges ?? 0);
-  if (nudges < maxCompletionNudges) {
+  // The run ended without finish_task. Automatic follow-ups asking the agent
+  // to report completion, state a blocker, or continue — up to the budget —
+  // then park for you.
+  for (;;) {
+    const nudges = Number(task.state.completionNudges ?? 0);
+    if (nudges >= maxCompletionNudges) break;
     task = await ctx.checkpoint({
       state: { ...task.state, completionNudges: nudges + 1, lastUpdate: text },
     });
