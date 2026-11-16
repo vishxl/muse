@@ -153,15 +153,18 @@ export class BrowserService {
       // the agent can close one itself.
       if (error instanceof AppError && error.code === "SESSION_LIMIT") {
         const ttl = this.config.browserIdleTtlMs ?? 180_000;
-        const closed = await this.closeIdle(owner, id, ttl);
-        if (closed > 0) {
-          const response = await this.request("/sessions", { id, url: target }, signal);
-          return await this.save(owner, await response.json(), id);
-        }
-        const evicted = await this.evictLruIdle(owner, id);
-        if (evicted) {
-          const response = await this.request("/sessions", { id, url: target }, signal);
-          return await this.save(owner, await response.json(), id);
+        const freed =
+          (await this.closeIdle(owner, id, ttl)) > 0 || Boolean(await this.evictLruIdle(owner, id));
+        if (freed) {
+          try {
+            const response = await this.request("/sessions", { id, url: target }, signal);
+            return await this.save(owner, await response.json(), id);
+          } catch (retryError) {
+            // Still capped after freeing: report the detailed listing below
+            // instead of the worker's one-line message.
+            if (!(retryError instanceof AppError && retryError.code === "SESSION_LIMIT"))
+              throw retryError;
+          }
         }
         const sessions = await this.db.list<BrowserSession>(owner, "browsers");
         const open = sessions
