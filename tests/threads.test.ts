@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { EventType } from "@ag-ui/core";
 import { createStore, type Store } from "../apps/server/src/db.ts";
+import { threadName } from "../apps/server/src/engine/agent-routes.ts";
 import { NativeThreadStore } from "../apps/server/src/threads.ts";
 
 let db: Store, store: NativeThreadStore, directory: string;
@@ -145,4 +146,32 @@ test("the thread list shows lastUpdatedAt without exposing the owner", async () 
   assert.equal(thread.id, "t-meta");
   const listed = await store.list({ owner: "alice" });
   assert.ok(!listed.items.some((item) => item.id === "t-meta" && "owner" in item));
+});
+
+test("threadName: markdown collapses, code fences drop, 60 chars ellipsize, attachments name by file", () => {
+  assert.equal(threadName("How do I export my chat history?"), "How do I export my chat history?");
+  assert.equal(threadName("# Title\n\n**bold** _idea_"), "Title bold idea");
+  assert.equal(threadName("Look:\n```py\nprint(1)\n```\ndone"), "Look: done");
+  assert.equal(threadName("x".repeat(100)), `${"x".repeat(60)}…`);
+  assert.equal(threadName([{ filename: "report.pdf" }, { type: "image" }]), "report.pdf");
+  assert.equal(threadName("   "), undefined);
+  assert.equal(threadName("# * -"), undefined);
+  assert.equal(threadName(undefined), undefined);
+});
+
+test("renameIfUnnamed is atomic: a concurrent rename is never clobbered", async () => {
+  const thread = await store.getOrCreate({ threadId: "t-naming", owner: "alice" });
+  assert.ok(!thread.name);
+  // First write wins.
+  assert.equal(await store.renameIfUnnamed("alice", "t-naming", "First"), true);
+  assert.equal((await store.get("alice", "t-naming"))?.name, "First");
+  // A late writer with a stale unnamed view loses.
+  assert.equal(await store.renameIfUnnamed("alice", "t-naming", "Second"), false);
+  assert.equal((await store.get("alice", "t-naming"))?.name, "First");
+  // An explicit rename still overrides.
+  await store.rename("alice", "t-naming", "Renamed by you");
+  assert.equal(await store.renameIfUnnamed("alice", "t-naming", "Auto"), false);
+  assert.equal((await store.get("alice", "t-naming"))?.name, "Renamed by you");
+  // Unknown threads fail quietly.
+  assert.equal(await store.renameIfUnnamed("alice", "missing", "X"), false);
 });

@@ -93,6 +93,29 @@ function sse(events: AsyncIterable<unknown>): Response {
   });
 }
 
+/** A thread name from the first user message: plain text, <= 60 chars. */
+export function threadName(content: unknown): string | undefined {
+  if (typeof content === "string") {
+    const text = content
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/[#*_~`>|-]{1,}/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!text) return undefined;
+    return text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text;
+  }
+  if (Array.isArray(content)) {
+    // Multimodal message: use the first attachment's filename, if any.
+    const first = content.find(
+      (part) => part && typeof part === "object" && "filename" in (part as object),
+    ) as { filename?: string } | undefined;
+    return first?.filename ? threadName(first.filename) : undefined;
+  }
+  return undefined;
+}
+
 /**
  * Native agent run API over the local runner and thread store (§G.3). Replaces
  * the AG-UI routes: `POST /run` streams a turn as SSE, `POST
@@ -127,11 +150,12 @@ export function nativeAgentRoutes(o: {
     // so replay (fold) reconstructs it like any assistant message.
     const latestUser = input.messages.at(-1);
     // Name unnamed threads from their first user message — "Untitled conversation"
-    // is worse than a plain truncation of what the user asked.
+    // is worse than a plain truncation of what the user asked. Markdown, code
+    // fences and newlines collapse; attachment-only messages name from the file.
     const thread = await threads.get(owner, input.threadId);
-    if (!thread?.name && typeof latestUser?.content === "string" && latestUser.content.trim()) {
-      const name = latestUser.content.trim().replace(/\s+/g, " ").slice(0, 60);
-      await threads.rename(owner, input.threadId, name).catch(() => {});
+    if (!thread?.name && thread?.name !== "Untitled conversation") {
+      const name = threadName(latestUser?.content);
+      if (name) await threads.renameIfUnnamed(owner, input.threadId, name).catch(() => {});
     }
     if (latestUser && typeof latestUser.content === "string")
       await threads

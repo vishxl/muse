@@ -31,7 +31,8 @@ export interface Page<T> {
 export interface ThreadRecord {
   id: string;
   owner: string;
-  name?: string;
+  /** Null while unnamed — the CAS anchor for atomic first naming. */
+  name?: string | null;
   archived: boolean;
   createdAt: string;
   lastUpdatedAt: string;
@@ -64,6 +65,9 @@ export class NativeThreadStore {
     const record: ThreadRecord = {
       id: o.threadId,
       owner: o.owner,
+      // Canonical unnamed state: name is an explicit null so the atomic
+      // renameIfUnnamed CAS can match it exactly.
+      name: null,
       archived: false,
       createdAt: now,
       lastUpdatedAt: now,
@@ -100,6 +104,27 @@ export class NativeThreadStore {
       name,
       lastUpdatedAt: new Date().toISOString(),
     });
+  }
+
+  /**
+   * Name a thread only while it is unnamed: two concurrent runs cannot
+   * overwrite each other or a name set after the check, because the write is
+   * keyed on the thread still having no name.
+   */
+  async renameIfUnnamed(owner: string, id: string, name: string): Promise<boolean> {
+    const thread = await this.db.get<ThreadRecord>(owner, "threads", id);
+    if (!thread || thread.name) return false;
+    // The expected record pins the observed name state: a concurrent rename (or
+    // any other edit that sets a name) fails the subset match, so the write
+    // never clobbers it. A missing name is stored as null, not as an absent key.
+    const updated = await this.db.compareAndSwap<ThreadRecord>(
+      owner,
+      "threads",
+      id,
+      { ...thread, name: null },
+      { name, lastUpdatedAt: new Date().toISOString() },
+    );
+    return Boolean(updated);
   }
 
   async setArchived(owner: string, id: string, archived: boolean): Promise<void> {
