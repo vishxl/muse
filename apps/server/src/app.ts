@@ -15,6 +15,7 @@ import { BrowserService } from "./browser.ts";
 import { ComputerService, type DockerRunner, resolveComputerDeployment } from "./computer.ts";
 import { computerRoutes } from "./computer-routes.ts";
 import { agentConfigured, type Config } from "./config.ts";
+import { Connectors } from "./connectors.ts";
 import type { Store } from "./db.ts";
 import { nativeAgentRoutes } from "./engine/agent-routes.ts";
 import { agentRoutes } from "./engine/routes.ts";
@@ -35,7 +36,8 @@ export async function createApp(
   const auth = await createAuth(db, config),
     files = new Files(db, config, auth),
     google = new GoogleAuth(db, config),
-    workspace = new WorkspaceService(db, config, files, google);
+    connectors = new Connectors(db, config),
+    workspace = new WorkspaceService(db, config, files, google, connectors);
   const actions = new ActionService(db, {
     execute: (owner, input, connectionId, targetVersion) =>
       workspace.execute(owner, input, connectionId, targetVersion),
@@ -306,6 +308,26 @@ export async function createApp(
     else await google.disconnect(c.get("owner"));
     return c.json({ ok: true });
   });
+  // Managed connectors (Composio): Gmail and Calendar without a Google Cloud
+  // project. Tokens stay at the provider; the server keeps only account ids.
+  app.get("/api/connectors", async (c) =>
+    c.json({
+      configured: connectors.configured(),
+      accounts: await connectors.status(c.get("owner")),
+    }),
+  );
+  app.post("/api/connectors/:toolkit/connect", async (c) =>
+    c.json(
+      await connectors.connect(c.get("owner"), c.req.param("toolkit") as never, config.publicUrl),
+    ),
+  );
+  app.post("/api/connectors/:toolkit/refresh", async (c) =>
+    c.json(await connectors.refresh(c.get("owner"), c.req.param("toolkit") as never)),
+  );
+  app.post("/api/connectors/:toolkit/disconnect", async (c) => {
+    await connectors.disconnect(c.get("owner"), c.req.param("toolkit") as never);
+    return c.json({ ok: true });
+  });
   app.post("/api/browsers", async (c) => {
     const body = z.object({ url: z.url().max(4096) }).parse(await c.req.json());
     return c.json(await browser.create(c.get("owner"), body.url), 201);
@@ -352,5 +374,5 @@ export async function createApp(
   app.get("/", (c) =>
     c.json({ name: "OpenMuse", app: "http://localhost:8081", health: "/api/health" }),
   );
-  return { app, auth, files, actions, workspace, agent, computer };
+  return { app, auth, files, actions, workspace, agent, computer, connectors };
 }

@@ -1,0 +1,13 @@
+OpenMuse includes a managed-connector integration layer (apps/server/src/connectors.ts
+and the Composio-backed read/execute paths in apps/server/src/workspace.ts).
+
+The design — a managed catalog behind optional environment credentials
+(COMPOSIO_API_KEY / Pipedream trio), connector credentials held by the provider and
+never returned by the API, and hosted connect links instead of self-hosted OAuth
+clients — was adapted from the integration architecture of Rakazo
+(github.com/elie222/rakazo, Apache-2.0, © Rakazo contributors).
+
+No source code was copied from Rakazo; this is an original implementation of the
+design pattern, as its licence permits and requires. Rakazo's documentation
+(docs/self-host-integrations.md) served as the reference for the configuration
+surface and security posture.

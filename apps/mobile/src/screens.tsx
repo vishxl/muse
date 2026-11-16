@@ -1182,6 +1182,86 @@ export function ActivityScreen() {
     </View>
   );
 }
+/** Managed connectors (Composio): Gmail/Calendar without a Google Cloud project. */
+function ManagedConnectors({
+  api,
+}: {
+  api: { request<T>(path: string, body?: unknown, method?: string): Promise<T> };
+}) {
+  const [accounts, setAccounts] = useState<{ id: string; status: string }[] | undefined>();
+  const [configured, setConfigured] = useState(true);
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState("");
+  const load = () => {
+    api
+      .request<{ configured: boolean; accounts: { id: string; status: string }[] }>(
+        "/api/connectors",
+        undefined,
+        "GET",
+      )
+      .then((r) => {
+        setConfigured(r.configured);
+        setAccounts(r.accounts);
+      })
+      .catch(() => setConfigured(false));
+  };
+  useEffect(load, []);
+  const label: Record<string, string> = { gmail: "Gmail", googlecalendar: "Google Calendar" };
+  return (
+    <View style={{ gap: 10, borderTopWidth: 1, borderTopColor: "#E5E7E9", paddingTop: 14 }}>
+      <Text style={s.small}>Managed connection — no Google Cloud project needed</Text>
+      {!configured ? (
+        <Text style={s.muted}>Ask your server admin to set COMPOSIO_API_KEY to enable this.</Text>
+      ) : (
+        (accounts ?? []).map((account) => (
+          <View key={account.id} style={[s.row, { gap: 10 }]}>
+            <Text style={[s.text, { flex: 1 }]}>{label[account.id] ?? account.id}</Text>
+            <Chip>{account.status}</Chip>
+            {account.status !== "active" && (
+              <Button
+                small
+                busy={busy === account.id}
+                onPress={async () => {
+                  setBusy(account.id);
+                  setNote("");
+                  try {
+                    if (account.status === "pending") {
+                      const r = await api.request<{ status: string }>(
+                        `/api/connectors/${account.id}/refresh`,
+                        {},
+                      );
+                      setNote(
+                        r.status === "active"
+                          ? "Connected."
+                          : "Still waiting for the sign-in to finish.",
+                      );
+                    } else {
+                      const r = await api.request<{ authUrl: string }>(
+                        `/api/connectors/${account.id}/connect`,
+                        {},
+                      );
+                      await Linking.openURL(r.authUrl);
+                      setNote("Finish the sign-in, then tap Check again.");
+                    }
+                  } catch (e) {
+                    setNote(e instanceof Error ? e.message : String(e));
+                  } finally {
+                    setBusy("");
+                    load();
+                  }
+                }}
+              >
+                {account.status === "pending" ? "Check" : "Connect"}
+              </Button>
+            )}
+          </View>
+        ))
+      )}
+      {!!note && <Text style={s.small}>{note}</Text>}
+    </View>
+  );
+}
+
 export function ConnectionsScreen({ query = "" }: { query?: string }) {
   const { workspace: w, api, refresh, notify, open } = useWorkspace();
   const [selected, setSelected] = useState<string>();
@@ -1338,6 +1418,7 @@ export function ConnectionsScreen({ query = "" }: { query?: string }) {
                 Disconnect Google
               </Button>
             )}
+            <ManagedConnectors api={api} />
             <SettingsLine
               label="Environment"
               value={w.mode === "sample" ? "Local · example data" : "Live workspace"}

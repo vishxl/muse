@@ -14,6 +14,7 @@ import { GoogleClient } from "../../../packages/integrations/src/google.ts";
 import { createSamplePdf } from "../../../packages/integrations/src/pdf.ts";
 import type { ActionService } from "./actions.ts";
 import { agentConfigured, type Config } from "./config.ts";
+import type { Connectors } from "./connectors.ts";
 import type { Store } from "./db.ts";
 import { AppError } from "./errors.ts";
 import type { Files } from "./files.ts";
@@ -26,6 +27,7 @@ export class WorkspaceService {
     private readonly config: Config,
     private readonly files: Files,
     private readonly googleAuth: GoogleAuth,
+    private readonly connectors?: Connectors,
   ) {}
   google(owner: string, connectionId?: string) {
     return new GoogleClient({
@@ -292,6 +294,16 @@ export class WorkspaceService {
     let mail: Mail[] = [];
     let events: CalendarEvent[] = [];
     const connected = await this.connected(owner);
+    if (this.config.mode === "live" && !connected && (await this.composioActive(owner))) {
+      // Managed connectors: read Gmail/Calendar through Composio's proxy.
+      const [mailList, events] = await Promise.all([
+        wantMail ? this.composioMail(owner, query) : Promise.resolve([] as Mail[]),
+        wantEvents ? this.composioEvents(owner) : Promise.resolve([] as CalendarEvent[]),
+      ]);
+      const mail = wantMail ? await this.cacheMail(owner, mailList, "composio") : ([] as Mail[]);
+      for (const event of events) await this.db.put(owner, "events", event);
+      return { mail, events, connected: true };
+    }
     if (this.config.mode === "live" && connected) {
       const connection = await this.connection(owner);
       if (!connection) throw new AppError("Google is disconnected", 409);
@@ -380,6 +392,159 @@ export class WorkspaceService {
       files,
     };
   }
+  /** The connector client is optional wiring; these paths need it. */
+  private requireConnectors(): Connectors {
+    if (!this.connectors) throw new AppError("Managed connectors are not wired up", 503);
+    return this.connectors;
+  }
+  private async composioActive(owner: string): Promise<boolean> {
+    if (!this.connectors?.configured()) return false;
+    return (
+      (await this.connectors.active(owner, "gmail")) ||
+      (await this.connectors.active(owner, "googlecalendar"))
+    );
+  }
+  /** Recent Gmail threads through Composio's proxy; credentials stay at Composio. */
+  private async composioMail(owner: string, query?: string): Promise<Mail[]> {
+    if (!(await this.requireConnectors().active(owner, "gmail"))) return [];
+    const params = new URLSearchParams({ maxResults: "15" });
+    if (query) params.set("q", query);
+    const list = (await this.requireConnectors().proxy(
+      owner,
+      "gmail",
+      "GET",
+      `gmail/v1/users/me/messages?${params}`,
+    )) as { messages?: { id: string; threadId: string }[] } | undefined;
+    const mail: Mail[] = [];
+    for (const message of (list?.messages ?? []).slice(0, 10)) {
+      const detail = (await this.requireConnectors().proxy(
+        owner,
+        "gmail",
+        "GET",
+        `gmail/v1/users/me/messages/${encodeURIComponent(message.id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date`,
+      )) as {
+        id: string;
+        threadId: string;
+        snippet?: string;
+        payload?: { headers?: { name: string; value: string }[] };
+      };
+      const header = (name: string) =>
+        detail.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+      const from = header("from");
+      mail.push({
+        id: detail.id,
+        threadId: detail.threadId,
+        from,
+        sender: from.replace(/.*[<\s]/, "").replace(/>$/, ""),
+        to: header("to").split(/,\s*/).filter(Boolean),
+        subject: header("subject") || "(no subject)",
+        body: detail.snippet ?? "",
+        date: header("date") || new Date(0).toISOString(),
+        unread: false,
+        label: "Gmail · Composio",
+        attachments: [],
+      });
+    }
+    return mail;
+  }
+  /** Upcoming calendar events through Composio's proxy. */
+  private async composioEvents(owner: string): Promise<CalendarEvent[]> {
+    if (!(await this.requireConnectors().active(owner, "googlecalendar"))) return [];
+    const timeMin = new Date().toISOString();
+    const timeMax = new Date(Date.now() + 7 * 86400_000).toISOString();
+    const params = new URLSearchParams({
+      timeMin,
+      timeMax,
+      singleEvents: "true",
+      orderBy: "startTime",
+      maxResults: "25",
+    });
+    const list = (await this.requireConnectors().proxy(
+      owner,
+      "googlecalendar",
+      "GET",
+      `calendar/v3/calendars/primary/events?${params}`,
+    )) as {
+      items?: {
+        id: string;
+        summary?: string;
+        start?: { dateTime?: string; date?: string };
+        end?: { dateTime?: string; date?: string };
+        location?: string;
+        description?: string;
+        attendees?: { email: string }[];
+      }[];
+    };
+    return (list?.items ?? []).map((item) => ({
+      id: item.id,
+      calendarId: "primary",
+      title: item.summary ?? "(untitled)",
+      start: item.start?.dateTime ?? item.start?.date ?? timeMin,
+      end: item.end?.dateTime ?? item.end?.date ?? timeMin,
+      allDay: Boolean(item.start?.date && !item.start?.dateTime),
+      timeZone: "UTC",
+      location: item.location ?? "",
+      description: item.description ?? "",
+      attendees: (item.attendees ?? []).map((a) => a.email),
+    }));
+  }
+  /** Execute a reviewed write through Composio; the review already happened. */
+  private async composioExecute(owner: string, input: ProposalInput): Promise<string> {
+    if (input.kind === "email.send") {
+      const draft = input.data;
+      const boundary = `openmuse-${Date.now()}`;
+      const body = `--${boundary}\r\nContent-Type: text/plain; charset="UTF-8"\r\n\r\n${draft.body}\r\n--${boundary}--`;
+      const raw = Buffer.from(
+        `To: ${draft.to.join(", ")}\r\nSubject: ${draft.subject}\r\nContent-Type: multipart/alternative; boundary="${boundary}"\r\n\r\n${body}`,
+      ).toString("base64url");
+      await this.requireConnectors().proxy(
+        owner,
+        "gmail",
+        "POST",
+        "gmail/v1/users/me/messages/send",
+        {
+          raw,
+        },
+      );
+      return "Sent via Gmail (managed connection)";
+    }
+    if (input.kind === "calendar.create" || input.kind === "calendar.update") {
+      const event = {
+        summary: input.data.title,
+        start: { dateTime: input.data.start },
+        end: { dateTime: input.data.end },
+        description: input.data.description,
+        location: input.data.location,
+      };
+      if (input.kind === "calendar.create")
+        await this.requireConnectors().proxy(
+          owner,
+          "googlecalendar",
+          "POST",
+          "calendar/v3/calendars/primary/events",
+          event,
+        );
+      else
+        await this.requireConnectors().proxy(
+          owner,
+          "googlecalendar",
+          "PATCH",
+          `calendar/v3/calendars/primary/events/${encodeURIComponent(input.data.eventId)}`,
+          event,
+        );
+      return `Saved to Google Calendar (managed connection)`;
+    }
+    if (input.kind === "calendar.delete") {
+      await this.requireConnectors().proxy(
+        owner,
+        "googlecalendar",
+        "DELETE",
+        `calendar/v3/calendars/primary/events/${encodeURIComponent(input.data.eventId)}`,
+      );
+      return "Removed from Google Calendar (managed connection)";
+    }
+    throw new AppError("This action kind has no managed-connector path", 422);
+  }
   async prepare(owner: string, input: ProposalInput, connectionId?: string) {
     if (input.kind === "email.send") {
       for (const id of input.data.attachmentIds) await this.files.get(owner, id);
@@ -430,6 +595,13 @@ export class WorkspaceService {
       const id = input.kind === "calendar.update" ? input.data.eventId : randomUUID();
       await this.db.put(owner, "events", { ...input.data, id });
       return `Saved to local calendar · ${id}`;
+    }
+    // Managed connectors: sends and calendar writes go through Composio's
+    // proxy, so the approval executes without any Google OAuth client here.
+    if (this.config.mode === "live" && !(await this.googleAuth.tokens(owner))) {
+      const toolkit = input.kind === "email.send" ? "gmail" : "googlecalendar";
+      if (await this.connectors?.active(owner, toolkit)) return this.composioExecute(owner, input);
+      throw new AppError("Google is disconnected", 409);
     }
     const tokens = await this.googleAuth.tokens(owner);
     if (!tokens) throw new AppError("Google is disconnected", 409);

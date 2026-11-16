@@ -62,6 +62,8 @@ export interface Config {
   maxBrowserSessions?: number;
   /** Close browser sessions idle this long, and evict LRU idle ones at the limit. */
   browserIdleTtlMs?: number;
+  /** Composio API key: managed Gmail/Calendar connections without a Google Cloud project. */
+  composioApiKey?: string;
   webSearchEnabled?: boolean;
   computerEnabled?: boolean;
   computerImage?: string;
