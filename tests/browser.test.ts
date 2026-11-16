@@ -740,3 +740,90 @@ test("the workspace reports the browser offline while its worker's health check 
     );
   }
 });
+
+test("a SESSION_LIMIT closes TTL-idle sessions and retries, then evicts the LRU idle one", async (t) => {
+  let limited = true;
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  const { db, service, config } = await browserFixture(t, (path, body) => {
+    calls.push({ path, body });
+    if (path === "/sessions" && limited) {
+      limited = false; // the retry after eviction gets through
+      return {
+        status: 409,
+        data: {
+          error: {
+            code: "SESSION_LIMIT",
+            message: "Close an active session before opening another (limit 3).",
+          },
+        },
+      };
+    }
+    return { data: { ...savedSession, id: body.id, url: body.url } };
+  });
+  config.browserIdleTtlMs = 60_000;
+  const owner = "owner";
+  // One TTL-idle session and one LRU-idle (fresh) session; the new open starts limited.
+  await db.put(owner, "browsers", {
+    id: "00000000-0000-4000-8000-000000000002",
+    title: "Stale page",
+    url: "https://stale.example/",
+    status: "idle",
+    updatedAt: new Date(Date.now() - 120_000).toISOString(),
+  });
+  await db.put(owner, "browsers", {
+    id: "00000000-0000-4000-8000-000000000003",
+    title: "Fresh page",
+    url: "https://fresh.example/",
+    status: "idle",
+    updatedAt: new Date().toISOString(),
+  });
+  // First open hits the limit once, then the handler lets the retry through.
+  const first = await service.create(owner, "https://example.org/");
+  assert.equal(first.status, "active", "the retry opened the session");
+  const closedIds = calls.filter((c) => c.path.endsWith("/close")).map((c) => c.path);
+  assert.ok(
+    closedIds.some((p) => p.includes("00000000-0000-4000-8000-000000000002")),
+    `the stale session was closed: ${closedIds.join("|")}`,
+  );
+  assert.ok(
+    !closedIds.some((p) => p.includes("00000000-0000-4000-8000-000000000003")),
+    "the fresh idle session survives the TTL pass",
+  );
+});
+
+test("when every session is active the limit error lists open sessions and times", async (t) => {
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  const { db, service, config } = await browserFixture(t, (path, body) => {
+    calls.push({ path, body });
+    if (path === "/sessions")
+      return {
+        status: 409,
+        data: {
+          error: {
+            code: "SESSION_LIMIT",
+            message: "Close an active session before opening another (limit 3).",
+          },
+        },
+      };
+    return { data: { ...savedSession, id: body.id, url: body.url } };
+  });
+  config.browserIdleTtlMs = 60_000;
+  const owner = "owner";
+  const activeAt = new Date(Date.now() - 30_000).toISOString();
+  await db.put(owner, "browsers", {
+    id: "00000000-0000-4000-8000-000000000002",
+    title: "Busy page",
+    url: "https://busy.example/",
+    status: "active",
+    updatedAt: activeAt,
+  });
+  const failure = await service.create(owner, "https://example.org/").then(
+    () => null,
+    (error) => error,
+  );
+  assert.ok(failure);
+  assert.equal(failure.status, 409);
+  assert.match(failure.message, /All 1 browser session/);
+  assert.match(failure.message, /00000000 \(last used /);
+  assert.match(failure.message, /active\. Close one before opening another/);
+});

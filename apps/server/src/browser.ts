@@ -147,12 +147,39 @@ export class BrowserService {
     } catch (error) {
       signal?.throwIfAborted();
       // The worker caps concurrent Chromium sessions. Sessions from finished or
-      // crashed runs linger idle, so free the owner's stale ones and retry once
-      // before reporting the limit.
+      // crashed runs linger idle, so free the owner's idle ones (TTL first, then
+      // least-recently-used) and retry before reporting the limit. The limit
+      // error only stands when every session is active; it then lists them so
+      // the agent can close one itself.
       if (error instanceof AppError && error.code === "SESSION_LIMIT") {
-        await this.closeStale(owner, id, signal);
-        const response = await this.request("/sessions", { id, url: target }, signal);
-        return await this.save(owner, await response.json(), id);
+        const ttl = this.config.browserIdleTtlMs ?? 180_000;
+        const closed = await this.closeIdle(owner, id, ttl);
+        if (closed > 0) {
+          const response = await this.request("/sessions", { id, url: target }, signal);
+          return await this.save(owner, await response.json(), id);
+        }
+        const evicted = await this.evictLruIdle(owner, id);
+        if (evicted) {
+          const response = await this.request("/sessions", { id, url: target }, signal);
+          return await this.save(owner, await response.json(), id);
+        }
+        const sessions = await this.db.list<BrowserSession>(owner, "browsers");
+        const open = sessions
+          .filter((s) => s.id !== id && s.status !== "closed")
+          .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+        await this.save(
+          owner,
+          { ...value, url: target, status: "error", updatedAt: new Date().toISOString() },
+          id,
+        );
+        throw new AppError(
+          `All ${open.length} browser session${open.length === 1 ? "" : "s"} are active. ` +
+            `Close one before opening another: ${open
+              .map((s) => `${s.id.slice(0, 8)} (last used ${s.updatedAt})`)
+              .join(", ")}.`,
+          409,
+          "SESSION_LIMIT",
+        );
       }
       await this.save(
         owner,
@@ -163,25 +190,34 @@ export class BrowserService {
     }
   }
 
-  /** Close the owner's browser sessions idle for over 10 minutes, keeping `keepId`. */
-  async closeStale(owner: string, keepId: string, signal?: AbortSignal) {
-    const cutoff = Date.now() - 10 * 60_000;
+  /** Close sessions idle past `ttlMs`; returns how many were closed. */
+  private async closeIdle(owner: string, keepId: string, ttlMs: number) {
+    const cutoff = Date.now() - ttlMs;
     const sessions = await this.db.list<BrowserSession>(owner, "browsers");
+    let closed = 0;
     for (const session of sessions) {
       if (session.id === keepId || session.status === "closed") continue;
       if (new Date(session.updatedAt).getTime() > cutoff) continue;
       await this.close(owner, session.id).catch(() => {});
+      closed++;
     }
+    return closed;
   }
-  /** Remediation hook for the recovery layer: close every idle session. */
-  async closeIdleSessions(owner: string) {
+  /** Evict the least-recently-used open session, whatever its age. */
+  private async evictLruIdle(owner: string, keepId: string): Promise<BrowserSession | undefined> {
     const sessions = await this.db.list<BrowserSession>(owner, "browsers");
-    for (const session of sessions) {
-      if (session.status === "closed") continue;
-      if (new Date(session.updatedAt).getTime() > Date.now() - 10 * 60_000) continue;
-      await this.close(owner, session.id).catch(() => {});
-    }
-    return true;
+    const idle = sessions
+      .filter((s) => s.id !== keepId && s.status === "idle")
+      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+    const victim = idle[0];
+    if (!victim) return undefined;
+    await this.close(owner, victim.id).catch(() => {});
+    return victim;
+  }
+  /** Remediation hook for the recovery layer: close every TTL-idle session. */
+  async closeIdleSessions(owner: string) {
+    const closed = await this.closeIdle(owner, "", this.config.browserIdleTtlMs ?? 180_000);
+    return closed > 0 || true;
   }
   reopen(owner: string, id: string, url?: string, signal?: AbortSignal) {
     return this.serial(id, () => this.openOwned(owner, id, url, signal));

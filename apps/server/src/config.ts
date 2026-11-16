@@ -58,6 +58,10 @@ export interface Config {
   maxCompletionNudges?: number;
   /** Per-task budget of automatic tool-error recoveries before escalation. */
   maxTaskRecoveries?: number;
+  /** Concurrent browser sessions the worker opens for one deployment. */
+  maxBrowserSessions?: number;
+  /** Close browser sessions idle this long, and evict LRU idle ones at the limit. */
+  browserIdleTtlMs?: number;
   webSearchEnabled?: boolean;
   computerEnabled?: boolean;
   computerImage?: string;
@@ -177,6 +181,8 @@ export function readConfig(): Config {
     maxAutoContinues: Math.max(0, Number(process.env.MAX_AUTO_CONTINUES ?? 3) || 0),
     maxCompletionNudges: Math.max(0, Number(process.env.MAX_COMPLETION_NUDGES ?? 2) || 0),
     maxTaskRecoveries: Math.max(0, Number(process.env.MAX_TASK_RECOVERIES ?? 6) || 0),
+    maxBrowserSessions: Math.max(1, Number(process.env.MAX_BROWSER_SESSIONS ?? 3) || 3),
+    browserIdleTtlMs: Math.max(1000, Number(process.env.BROWSER_IDLE_TTL_MS ?? 180_000) || 180_000),
     webSearchEnabled: process.env.WEB_SEARCH_ENABLED !== "false",
     computerEnabled: process.env.COMPUTER_ENABLED === "true",
     computerImage: process.env.COMPUTER_IMAGE ?? "openmuse-computer:local",

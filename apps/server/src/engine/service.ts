@@ -970,6 +970,12 @@ export class AgentService {
   }
   private async publishOutcome(owner: string, saved: AgentTask) {
     const task = await this.getTask(owner, saved.id);
+    // Leak guard: a task that ended failed, cancelled or parked must not hold a
+    // browser session; paused and waiting runs keep theirs for a cheap resume.
+    if (["failed", "cancelled", "needs_attention"].includes(task.status)) {
+      const browserId = task.state.browserId;
+      if (typeof browserId === "string") await this.browser.close(owner, browserId).catch(() => {});
+    }
     if (task.status === "succeeded") {
       await this.notify(
         owner,
