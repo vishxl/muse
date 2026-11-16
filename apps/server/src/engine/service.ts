@@ -49,6 +49,8 @@ const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 type MonitorPage = { id: string; hash?: string; timelessHash?: string; lines: string[] };
 const date = () => new Date().toISOString();
 const terminal = new Set(["succeeded", "failed", "cancelled"]);
+/** Parked tasks: nothing is executing, but the user can still act (retry/continue). */
+const parked = new Set(["needs_attention", "waiting_input"]);
 export class AgentService {
   readonly worker: TaskWorker;
   readonly search: SearchService;
@@ -246,12 +248,18 @@ export class AgentService {
     await this.db.insertIfAbsent(owner, "tasks", task);
     return (await this.db.get<AgentTask>(owner, "tasks", id)) ?? task;
   }
-  async control(owner: string, id: string, action: "pause" | "resume" | "cancel" | "retry") {
+  async control(
+    owner: string,
+    id: string,
+    action: "pause" | "resume" | "cancel" | "retry" | "complete",
+  ) {
     const task = await this.getTask(owner, id);
     if (action === "cancel" && task.status === "succeeded")
       throw new AppError("This task is already complete", 409);
-    if (action === "retry" && task.status !== "failed")
-      throw new AppError("Only failed tasks can be retried", 409);
+    if (action === "complete" && !parked.has(task.status) && task.status !== "failed")
+      throw new AppError("Only a parked or failed task can be marked done", 409);
+    if (action === "retry" && !terminal.has(task.status) && !parked.has(task.status))
+      throw new AppError("Only failed or parked tasks can be retried", 409);
     if (action === "resume" && task.status !== "paused")
       throw new AppError("Only paused tasks can be resumed", 409);
     if (action === "pause" && (terminal.has(task.status) || task.status === "paused")) return task;
@@ -272,11 +280,13 @@ export class AgentService {
     const status =
       action === "cancel"
         ? "cancelled"
-        : action === "pause"
-          ? "paused"
-          : task.actionId
-            ? "waiting_approval"
-            : "queued";
+        : action === "complete"
+          ? "succeeded"
+          : action === "pause"
+            ? "paused"
+            : task.actionId
+              ? "waiting_approval"
+              : "queued";
     if (action === "retry" && task.actionId) {
       const a = await this.db.get<ActionProposal>(owner, "actions", task.actionId);
       if (a && a.status !== "succeeded")
@@ -299,9 +309,14 @@ export class AgentService {
         result:
           action === "cancel"
             ? "Stopped by you."
-            : action === "pause"
-              ? "Paused. Resume when you're ready."
-              : "",
+            : action === "complete"
+              ? "Marked done by you." +
+                (task.attention?.summary ? ` Agent's last update: ${task.attention.summary}` : "")
+              : action === "pause"
+                ? "Paused. Resume when you're ready."
+                : "",
+        // Marking done clears the parked reason so the UI shows a clean success.
+        ...(action === "complete" ? { attention: null } : {}),
       },
     );
     if (!updated) throw new AppError("Task changed; refresh and try again", 409);
@@ -988,6 +1003,16 @@ export class AgentService {
         task.error ?? task.title,
         task.id,
         `task-error:${task.id}:${task.attempts}`,
+      );
+    } else if (task.status === "needs_attention") {
+      // Keyed per task and reason, so retries that park again do not re-notify.
+      const reason = task.attention?.reason ?? "failed";
+      await this.notify(
+        owner,
+        "Task needs attention",
+        task.attention?.summary || task.error || task.title,
+        task.id,
+        `task-attention:${task.id}:${reason}`,
       );
     } else if (task.status === "waiting_input") {
       await this.notify(

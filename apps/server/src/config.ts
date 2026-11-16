@@ -48,6 +48,16 @@ export interface Config {
   taskWorkerEnabled?: boolean;
   /** Concurrent tasks one worker executes; also bounds parallel sub-agents. */
   agentMaxParallel?: number;
+  /** Park a model run after this long with no model token, tool call or result. */
+  runInactivityTimeoutMs?: number;
+  /** Hard wall-clock cap on one model run, however active it is. */
+  runMaxDurationMs?: number;
+  /** Times a timed-out run checkpoints state and starts a fresh run automatically. */
+  maxAutoContinues?: number;
+  /** Times a run that ended without completion gets one automatic follow-up. */
+  maxCompletionNudges?: number;
+  /** Per-task budget of automatic tool-error recoveries before escalation. */
+  maxTaskRecoveries?: number;
   webSearchEnabled?: boolean;
   computerEnabled?: boolean;
   computerImage?: string;
@@ -156,6 +166,17 @@ export function readConfig(): Config {
     // ponytail: one number bounds both the worker pool and parallel sub-agents;
     // split them only if sub-agents ever need a separate budget.
     agentMaxParallel: Math.max(1, Math.min(10, Number(process.env.AGENT_MAX_PARALLEL ?? 3) || 3)),
+    runInactivityTimeoutMs: Math.max(
+      1000,
+      Number(process.env.RUN_INACTIVITY_TIMEOUT_MS ?? 600_000) || 600_000,
+    ),
+    runMaxDurationMs: Math.max(
+      5000,
+      Number(process.env.RUN_MAX_DURATION_MS ?? 1_800_000) || 1_800_000,
+    ),
+    maxAutoContinues: Math.max(0, Number(process.env.MAX_AUTO_CONTINUES ?? 3) || 0),
+    maxCompletionNudges: Math.max(0, Number(process.env.MAX_COMPLETION_NUDGES ?? 2) || 0),
+    maxTaskRecoveries: Math.max(0, Number(process.env.MAX_TASK_RECOVERIES ?? 6) || 0),
     webSearchEnabled: process.env.WEB_SEARCH_ENABLED !== "false",
     computerEnabled: process.env.COMPUTER_ENABLED === "true",
     computerImage: process.env.COMPUTER_IMAGE ?? "openmuse-computer:local",

@@ -11,7 +11,7 @@ import {
   SquareCheck,
   X,
 } from "lucide-react-native";
-import { Component, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Component, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -118,50 +118,50 @@ export default function App() {
     <SafeAreaProvider>
       <StatusBar style="dark" />
       <CrashBoundary>
-      {token ? (
-        <WorkspaceApp token={token} />
-      ) : (
-        <SafeAreaView
-          style={{
-            flex: 1,
-            backgroundColor: colors.canvas,
-            justifyContent: "center",
-            alignItems: "center",
-            padding: 24,
-          }}
-        >
-          <View style={{ width: "100%", maxWidth: 420, gap: 22, alignItems: "center" }}>
-            <Mascot size={72} />
-            <Text
-              style={{ fontSize: 32, color: colors.text, letterSpacing: -1, fontWeight: "500" }}
-            >
-              Welcome to OpenMuse.
-            </Text>
-            <Text style={[s.muted, { textAlign: "center" }]}>A little room for your day.</Text>
-            {busy ? (
-              <ActivityIndicator color={colors.blueDark} />
-            ) : (
-              <Card style={{ width: "100%" }}>
-                <ErrorNotice error={error} />
-                <Field
-                  label="Workspace access key"
-                  value={accessKey}
-                  onChangeText={setAccessKey}
-                  secureTextEntry
-                  placeholder="Required for a live workspace"
-                />
-                <Button primary onPress={() => void connect(accessKey || undefined)}>
-                  Open workspace
-                </Button>
-                <Text style={[s.small, { marginTop: 15 }]}>
-                  Local workspaces open without a key. Make sure your OpenMuse server is running at{" "}
-                  {API_URL}.
-                </Text>
-              </Card>
-            )}
-          </View>
-        </SafeAreaView>
-      )}
+        {token ? (
+          <WorkspaceApp token={token} />
+        ) : (
+          <SafeAreaView
+            style={{
+              flex: 1,
+              backgroundColor: colors.canvas,
+              justifyContent: "center",
+              alignItems: "center",
+              padding: 24,
+            }}
+          >
+            <View style={{ width: "100%", maxWidth: 420, gap: 22, alignItems: "center" }}>
+              <Mascot size={72} />
+              <Text
+                style={{ fontSize: 32, color: colors.text, letterSpacing: -1, fontWeight: "500" }}
+              >
+                Welcome to OpenMuse.
+              </Text>
+              <Text style={[s.muted, { textAlign: "center" }]}>A little room for your day.</Text>
+              {busy ? (
+                <ActivityIndicator color={colors.blueDark} />
+              ) : (
+                <Card style={{ width: "100%" }}>
+                  <ErrorNotice error={error} />
+                  <Field
+                    label="Workspace access key"
+                    value={accessKey}
+                    onChangeText={setAccessKey}
+                    secureTextEntry
+                    placeholder="Required for a live workspace"
+                  />
+                  <Button primary onPress={() => void connect(accessKey || undefined)}>
+                    Open workspace
+                  </Button>
+                  <Text style={[s.small, { marginTop: 15 }]}>
+                    Local workspaces open without a key. Make sure your OpenMuse server is running
+                    at {API_URL}.
+                  </Text>
+                </Card>
+              )}
+            </View>
+          </SafeAreaView>
+        )}
       </CrashBoundary>
     </SafeAreaProvider>
   );

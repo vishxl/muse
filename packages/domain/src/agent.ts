@@ -9,7 +9,15 @@ export type TaskStatus =
   | "paused"
   | "succeeded"
   | "failed"
+  | "needs_attention"
   | "cancelled";
+/** Why a task parked for the user, from the agent's own last word. */
+export type AttentionReason = "stalled" | "blocked" | "awaiting_input" | "failed";
+export interface TaskAttention {
+  reason: AttentionReason;
+  /** The agent's last summary before it parked, so the user can judge the state. */
+  summary?: string;
+}
 export interface Evidence {
   id: string;
   kind: "mail" | "file" | "web" | "user";
@@ -45,6 +53,8 @@ export interface AgentTask {
   result?: string;
   error?: string | null;
   question?: string;
+  /** Set when status is needs_attention: why the agent parked and its last summary. */
+  attention?: TaskAttention;
   artifactIds: string[];
 }
 export interface RunEvent {

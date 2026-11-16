@@ -8,7 +8,15 @@ import {
   RefreshCw,
   Settings2,
 } from "lucide-react-native";
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { RestThreadListClient, type ThreadSummary } from "./api";
 import { Button, colors, ErrorNotice, Field, LinkRow, Sheet, s } from "./ui";

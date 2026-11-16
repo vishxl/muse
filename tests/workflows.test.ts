@@ -432,7 +432,7 @@ test("failed, cancelled and review-blocked tasks do not complete milestones", as
     input: { csv: "invalid" },
   });
   await server.agent.worker.tick();
-  assert.equal((await server.agent.getTask(owner, failed.id)).status, "failed");
+  assert.equal((await server.agent.getTask(owner, failed.id)).status, "needs_attention");
   const cancelled = await server.agent.createTask(owner, { ...link, prompt: "Cancelled" });
   await server.agent.control(owner, cancelled.id, "cancel");
   const mail = (await server.workspace.snapshot(owner)).mail.find((m) => m.attachments.length);

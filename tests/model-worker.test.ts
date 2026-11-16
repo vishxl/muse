@@ -233,7 +233,7 @@ test("the model worker keeps the text a model replies with when it calls no tool
     const task = await server.agent.createTask("owner", { prompt: "Plan my week" });
     await server.agent.worker.tick();
     const result = await server.agent.detail("owner", task.id);
-    assert.equal(result.task.status, "waiting_input");
+    assert.equal(result.task.status, "needs_attention");
     assert.match(String(result.task.state.lastUpdate), /Find cool stuff on Hacker News/);
     assert.ok(
       result.events.some(

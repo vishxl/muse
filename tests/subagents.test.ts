@@ -80,7 +80,7 @@ test("spawn_subtasks creates child tasks that finish and aggregate", async (t) =
   await server.agent.worker.tick();
   await waitFor(async () => {
     const done = await server.agent.getTask(owner, task.id);
-    return ["succeeded", "failed", "waiting_input"].includes(done.status);
+    return ["succeeded", "failed", "waiting_input", "needs_attention"].includes(done.status);
   });
   // Pump until every child settles too; the parent finishing first is normal
   // because check_subtasks reports children that are still queued as-is.
@@ -133,7 +133,7 @@ test("a cancelled subtask does not fail the parent; the rest still aggregate", a
   await server.agent.control(owner, children[0].id, "cancel");
   await waitFor(async () => {
     const done = await server.agent.getTask(owner, task.id);
-    return ["succeeded", "failed", "waiting_input"].includes(done.status);
+    return ["succeeded", "failed", "waiting_input", "needs_attention"].includes(done.status);
   }, 30000);
   const done = await server.agent.getTask(owner, task.id);
   assert.equal(done.status, "succeeded", done.error ?? done.question);

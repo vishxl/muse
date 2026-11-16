@@ -14,7 +14,7 @@ import type { TaskContext } from "./worker.ts";
 export type TaskAnswer = { question?: string; answer: string };
 
 /** Child task statuses a parent can aggregate; paused/faulted children stay inspectable. */
-const terminalChild = new Set(["succeeded", "failed", "cancelled"]);
+const terminalChild = new Set(["succeeded", "failed", "cancelled", "needs_attention"]);
 
 /** Every reply the user gave this task, oldest first, with the question it answered. */
 export function taskAnswers(state: Record<string, unknown>): TaskAnswer[] {
@@ -470,51 +470,121 @@ export async function executeModelTask(
   let runError: string | undefined;
   // A parent waiting on sub-agents must outlast the sub-agents themselves: each
   // child gets the full run budget, so the parent's window scales with theirs.
+  const maxDuration = config.runMaxDurationMs ?? 1_800_000;
   const runBudgetMs =
-    Array.isArray(task.state.subtaskIds) && task.state.subtaskIds.length ? 900000 : 300000;
-  await new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      agent.abortRun();
-      reject(new Error(`Model run timed out after ${runBudgetMs / 60000} minutes`));
-    }, runBudgetMs);
-    const abort = () => {
-      clearTimeout(timeout);
-      agent.abortRun();
-      reject(new Error("Task interrupted"));
-    };
-    ctx.signal.addEventListener("abort", abort, { once: true });
-    agent.run(input).subscribe({
-      next: (event) => {
-        if (
-          (event.type === EventType.TEXT_MESSAGE_CHUNK ||
-            event.type === EventType.TEXT_MESSAGE_CONTENT) &&
-          "delta" in event &&
-          typeof event.delta === "string"
-        )
-          text += event.delta;
-        if (event.type === EventType.RUN_ERROR && "message" in event)
-          runError = String(event.message);
-      },
-      error: (error) => {
+    Array.isArray(task.state.subtaskIds) && task.state.subtaskIds.length
+      ? maxDuration * 1.5
+      : maxDuration;
+  const inactivityMs = config.runInactivityTimeoutMs ?? 600_000;
+  const maxAutoContinues = config.maxAutoContinues ?? 3;
+  const maxCompletionNudges = config.maxCompletionNudges ?? 2;
+  /** One model run: resolves normally, or rejects on timeout/interrupt/abort. */
+  const runOnce = () =>
+    new Promise<void>((resolve, reject) => {
+      // Two cutoffs: total wall clock, and inactivity (no model token, tool call
+      // or result). The inactivity one resets on every observed run event, so a
+      // long but active run is never cut; a silent provider stream is.
+      let lastActivity = Date.now();
+      const inactivity = setTimeout(() => {
+        agent.abortRun();
+        reject(new Error(`Model run went silent for ${Math.round(inactivityMs / 60000)} minutes`));
+      }, inactivityMs);
+      const timeout = setTimeout(() => {
+        agent.abortRun();
+        reject(new Error(`Model run timed out after ${Math.round(runBudgetMs / 60000)} minutes`));
+      }, runBudgetMs);
+      const bump = () => {
+        lastActivity = Date.now();
+      };
+      const armed = () => {
+        const remaining = inactivityMs - (Date.now() - lastActivity);
+        if (remaining > 0) inactivity.refresh();
+      };
+      const abort = () => {
         clearTimeout(timeout);
-        ctx.signal.removeEventListener("abort", abort);
-        reject(error);
-      },
-      complete: () => {
-        clearTimeout(timeout);
-        ctx.signal.removeEventListener("abort", abort);
-        resolve();
-      },
+        clearTimeout(inactivity);
+        agent.abortRun();
+        reject(new Error("Task interrupted"));
+      };
+      ctx.signal.addEventListener("abort", abort, { once: true });
+      agent.run(input).subscribe({
+        next: (event) => {
+          bump();
+          armed();
+          if (
+            (event.type === EventType.TEXT_MESSAGE_CHUNK ||
+              event.type === EventType.TEXT_MESSAGE_CONTENT) &&
+            "delta" in event &&
+            typeof event.delta === "string"
+          )
+            text += event.delta;
+          if (event.type === EventType.RUN_ERROR && "message" in event)
+            runError = String(event.message);
+        },
+        error: (error) => {
+          clearTimeout(timeout);
+          clearTimeout(inactivity);
+          ctx.signal.removeEventListener("abort", abort);
+          reject(error);
+        },
+        complete: () => {
+          clearTimeout(timeout);
+          clearTimeout(inactivity);
+          ctx.signal.removeEventListener("abort", abort);
+          resolve();
+        },
+      });
     });
+  // State (finished steps, cached operations, counters) was checkpointed during
+  // the aborted run, so a continued run resumes instead of redoing work.
+  await runOnce().catch(async (error) => {
+    if (ctx.signal.aborted) throw error;
+    const message = error instanceof Error ? error.message : "Model run failed";
+    // Interrupt errors are pause/cancel/abort; only genuine timeouts continue.
+    if (!/timed out|went silent/.test(message)) throw error;
+    const continues = Number(task.state.autoContinues ?? 0);
+    if (continues >= maxAutoContinues) throw error;
+    task = await ctx.checkpoint({
+      state: { ...task.state, autoContinues: continues + 1, lastUpdate: text },
+    });
+    await ctx.event(
+      "step",
+      `Checkpointed and continuing (auto-continue ${continues + 1}/${maxAutoContinues})`,
+      message,
+    );
+    await runOnce();
   });
   if (runError) throw new Error(runError);
   if (text) await ctx.event("step", "Agent update", text.slice(0, 12000));
-  return (
-    outcome ?? {
-      status: "waiting_input",
-      question:
-        "The agent reached the end of this run without confirming completion. Give it a follow-up instruction to continue.",
-      state: { ...task.state, lastUpdate: text },
-    }
-  );
+  if (outcome) return outcome;
+  // The run ended without finish_task. One automatic follow-up asking the agent
+  // to report completion, state a blocker, or continue — then park for you.
+  const nudges = Number(task.state.completionNudges ?? 0);
+  if (nudges < maxCompletionNudges) {
+    task = await ctx.checkpoint({
+      state: { ...task.state, completionNudges: nudges + 1, lastUpdate: text },
+    });
+    await ctx.event("step", "Asked the agent to confirm completion", `Nudge ${nudges + 1}`);
+    input.messages.push({
+      id: randomUUID(),
+      role: "user",
+      content:
+        "You stopped without confirming completion. Either report completion with a summary " +
+        "(call finish_task), say what is blocking you (call ask_user), or continue the remaining steps.",
+    });
+    text = "";
+    await runOnce();
+    if (runError) throw new Error(runError);
+    if (text) await ctx.event("step", "Agent update", text.slice(0, 12000));
+    if (outcome) return outcome;
+  }
+  return {
+    status: "needs_attention",
+    attention: { reason: "stalled", summary: text || task.prompt.slice(0, 400) },
+    question: NUDGE_QUESTION,
+    state: { ...task.state, lastUpdate: text },
+  };
 }
+
+const NUDGE_QUESTION =
+  "The agent stopped before marking this task done. It may already be finished — review the last update, or tell it to continue.";

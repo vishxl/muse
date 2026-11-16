@@ -237,7 +237,7 @@ test("a failed run record does not leave the task stuck in the worker", async ()
       new Promise((r) => setTimeout(() => r(false), 500)),
     ]);
     assert.equal(stopped, true);
-    assert.equal((await db.get<AgentTask>("owner", "tasks", "task1"))?.status, "failed");
+    assert.equal((await db.get<AgentTask>("owner", "tasks", "task1"))?.status, "needs_attention");
   } finally {
     await db.close();
   }

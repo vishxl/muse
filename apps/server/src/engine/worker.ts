@@ -233,8 +233,11 @@ export class TaskWorker {
           taskId,
           { leaseId, status: "running" },
           {
-            status: "failed",
+            // Parked, not dead: the user can retry or continue. A failed status
+            // would hide it behind "Finished" filters.
+            status: "needs_attention",
             error: detail,
+            attention: { reason: "failed", summary: detail },
             leaseId: null,
             leaseUntil: null,
             updatedAt: new Date(this.now()).toISOString(),

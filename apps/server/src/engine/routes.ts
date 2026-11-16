@@ -40,7 +40,7 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
   );
   app.post("/tasks/:id/control", async (c) => {
     const { action } = z
-      .object({ action: z.enum(["pause", "resume", "cancel", "retry"]) })
+      .object({ action: z.enum(["pause", "resume", "cancel", "retry", "complete"]) })
       .parse(await c.req.json());
     return c.json(await service.control(c.get("owner"), c.req.param("id"), action));
   });

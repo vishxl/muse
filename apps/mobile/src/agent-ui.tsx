@@ -70,6 +70,7 @@ function errorText(e: unknown) {
   return e instanceof Error ? e.message : String(e);
 }
 function activeTask(task: AgentTask) {
+  // Parked tasks stay visible in "In progress" so their buttons are reachable.
   return !["succeeded", "failed", "cancelled"].includes(task.status);
 }
 export function AgentStatus() {
@@ -430,6 +431,16 @@ export function TaskDetail({ taskId }: { taskId: string }) {
                 Retry task
               </Button>
             )}
+            {task.status === "needs_attention" && (
+              <Button
+                small
+                icon={RefreshCw}
+                busy={busy}
+                onPress={() => void act("control", { action: "retry" })}
+              >
+                Continue
+              </Button>
+            )}
             {activeTask(task) && (
               <Button
                 small
@@ -442,6 +453,38 @@ export function TaskDetail({ taskId }: { taskId: string }) {
               </Button>
             )}
           </View>
+          {task.status === "needs_attention" && (
+            <Card style={{ backgroundColor: colors.orange, gap: 12 }}>
+              <Text style={s.heading}>
+                The agent stopped before marking this task done. It may already be finished — review
+                the result, or tell it to continue.
+              </Text>
+              {!!task.attention?.summary && (
+                <Text style={s.muted} selectable>
+                  {task.attention.summary}
+                </Text>
+              )}
+              <View style={[s.row, { gap: 8 }]}>
+                <Button
+                  primary
+                  busy={busy}
+                  onPress={() => void act("control", { action: "complete" })}
+                >
+                  Mark done
+                </Button>
+                <Button busy={busy} onPress={() => void act("control", { action: "retry" })}>
+                  Continue
+                </Button>
+                <Button
+                  danger
+                  busy={busy}
+                  onPress={() => void act("control", { action: "cancel" })}
+                >
+                  Cancel
+                </Button>
+              </View>
+            </Card>
+          )}
           {task.status === "waiting_approval" && (
             <Card style={{ backgroundColor: colors.lavender, gap: 12 }}>
               <Text style={s.heading}>Ready for your review</Text>
