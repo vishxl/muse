@@ -10,6 +10,26 @@ interface Database {
   close: () => Promise<void>;
 }
 
+/**
+ * Postgres jsonb rejects strings containing unpaired surrogate escapes
+ * ("unsupported Unicode escape sequence") — model-written tool payloads (a
+ * Python source line, a pasted emoji cut mid-pair) hit this in every write
+ * path. Replacing lone surrogates with U+FFFD at the single write choke point
+ * keeps any such payload persistable; the receipt still shows what ran.
+ */
+export function wellFormed<T>(value: T): T {
+  if (typeof value === "string") return value.toWellFormed() as unknown as T;
+  if (Array.isArray(value)) return value.map((item) => wellFormed(item)) as unknown as T;
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+        key,
+        wellFormed(item),
+      ]),
+    ) as unknown as T;
+  return value;
+}
+
 export class Store {
   constructor(private readonly db: Database) {}
   async get<T = Record<string, unknown>>(
@@ -91,7 +111,7 @@ export class Store {
   async put<T extends { id: string }>(owner: string, kind: string, value: T): Promise<T> {
     await this.db.query(
       "INSERT INTO records(owner,kind,id,data) VALUES($1,$2,$3,$4::jsonb) ON CONFLICT(owner,kind,id) DO UPDATE SET data=excluded.data,updated_at=now()",
-      [owner, kind, value.id, JSON.stringify(value)],
+      [owner, kind, value.id, JSON.stringify(wellFormed(value))],
     );
     return value;
   }
@@ -111,7 +131,7 @@ export class Store {
   ): Promise<T | null> {
     const result = await this.db.query(
       "UPDATE records SET data=data || $5::jsonb,updated_at=now() WHERE owner=$1 AND kind=$2 AND id=$3 AND data @> $4::jsonb RETURNING data",
-      [owner, kind, id, JSON.stringify(expected), JSON.stringify(patch)],
+      [owner, kind, id, JSON.stringify(wellFormed(expected)), JSON.stringify(wellFormed(patch))],
     );
     return (result.rows[0]?.data as T | undefined) ?? null;
   }
@@ -138,7 +158,7 @@ export class Store {
   ): Promise<T | null> {
     const result = await this.db.query(
       "INSERT INTO records(owner,kind,id,data) VALUES($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING RETURNING data",
-      [owner, kind, value.id, JSON.stringify(value)],
+      [owner, kind, value.id, JSON.stringify(wellFormed(value))],
     );
     return (result.rows[0]?.data as T | undefined) ?? null;
   }
