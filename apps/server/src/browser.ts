@@ -164,7 +164,7 @@ export class BrowserService {
   }
 
   /** Close the owner's browser sessions idle for over 10 minutes, keeping `keepId`. */
-  private async closeStale(owner: string, keepId: string, signal?: AbortSignal) {
+  async closeStale(owner: string, keepId: string, signal?: AbortSignal) {
     const cutoff = Date.now() - 10 * 60_000;
     const sessions = await this.db.list<BrowserSession>(owner, "browsers");
     for (const session of sessions) {
@@ -172,6 +172,16 @@ export class BrowserService {
       if (new Date(session.updatedAt).getTime() > cutoff) continue;
       await this.close(owner, session.id).catch(() => {});
     }
+  }
+  /** Remediation hook for the recovery layer: close every idle session. */
+  async closeIdleSessions(owner: string) {
+    const sessions = await this.db.list<BrowserSession>(owner, "browsers");
+    for (const session of sessions) {
+      if (session.status === "closed") continue;
+      if (new Date(session.updatedAt).getTime() > Date.now() - 10 * 60_000) continue;
+      await this.close(owner, session.id).catch(() => {});
+    }
+    return true;
   }
   reopen(owner: string, id: string, url?: string, signal?: AbortSignal) {
     return this.serial(id, () => this.openOwned(owner, id, url, signal));

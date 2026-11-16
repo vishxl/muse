@@ -7,9 +7,10 @@ import { emailDraftSchema, eventDraftSchema } from "../../../../packages/domain/
 import { computerInstructions, computerTools } from "../computer-tools.ts";
 import { defineTool } from "../seams.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
+import { type RecoveryState, withRecovery } from "./recovery.ts";
 import type { AgentService } from "./service.ts";
 import { tanstackAgent } from "./tanstack-agent.ts";
-import type { TaskContext } from "./worker.ts";
+import { LostLeaseError, type TaskContext } from "./worker.ts";
 
 export type TaskAnswer = { question?: string; answer: string };
 
@@ -79,12 +80,52 @@ export async function executeModelTask(
             };
           await ctx.guard();
           await ctx.event("step", description);
+          // Recovery layer: retries transient failures, remediates resource
+          // conflicts, and hands agent-fixable ones back as structured errors.
+          // Argument parsing sits inside the layer: a schema violation is
+          // agent-fixable, not a crash.
           try {
-            return await execute(parameters.parse(args));
+            return await withRecovery(() => execute(parameters.parse(args)), {
+              tool: name,
+              args,
+              error: undefined,
+              state: task.state as RecoveryState,
+              budget: config.maxTaskRecoveries ?? 6,
+              remediate: async (message) => {
+                if (!/SESSION_LIMIT|session limit/i.test(message)) return false;
+                await service.browser.closeIdleSessions(owner);
+                return true;
+              },
+              onEvent: (title, detail) => ctx.event("step", title, detail).catch(() => {}),
+            });
           } catch (error) {
+            // A lost lease is pause/cancel/takeover, not a tool failure: it
+            // must abort the run, not park it or retry it.
+            if (error instanceof LostLeaseError) throw error;
             const message = error instanceof Error ? error.message : "Tool failed";
-            await ctx.event("error", `${name} failed`, message);
-            return { error: message };
+            const log = (task.state as RecoveryState).recoveryLog ?? [];
+            const tried = log.length ? ` What was tried: ${log.slice(-4).join("; ")}.` : "";
+            await ctx.event(
+              "error",
+              `${name} failed`,
+              `${message}${tried} The task needs your attention.`,
+            );
+            // Persist recovery counters so budgets and loop detection survive
+            // checkpoints and continue runs.
+            await checkpoint().catch(() => {});
+            // The model SDK turns a thrown tool error into a failed run, so
+            // unrecoverable failures park the task here instead: the model sees
+            // a structured error and stops; the task records why it stopped.
+            outcome = {
+              status: "needs_attention",
+              error: `${name} failed unrecoverably: ${message}${tried}`,
+              attention: { reason: "failed", summary: `${name}: ${message}` },
+            };
+            return {
+              error: message,
+              unrecoverable: true,
+              hint: "This failure could not be recovered. Stop working on the task.",
+            };
           }
         }),
     });
