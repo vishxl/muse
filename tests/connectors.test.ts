@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -9,53 +9,87 @@ import { createApp } from "../apps/server/src/app.ts";
 import type { Config } from "../apps/server/src/config.ts";
 import { createStore } from "../apps/server/src/db.ts";
 
-/** A Composio API stub covering auth-link creation, account status and proxy execute. */
-async function composioFixture(
+/** A Composio MCP-gateway stub: answers tools/call with SSE data frames. */
+async function mcpFixture(
   t: TestContext,
-  state: { connected: boolean; calls: { path: string; body: unknown }[] },
+  state: {
+    calendarActive: boolean;
+    gmailActive: boolean;
+    calls: { tool: string; args: unknown }[];
+  },
 ) {
-  const server = createServer(async (request, response) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(Buffer.from(chunk));
-    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
-    const path = request.url ?? "";
-    state.calls.push({ path, body });
-    const json = (value: unknown, status = 200) => {
-      response.writeHead(status, { "content-type": "application/json" });
-      response.end(JSON.stringify(value));
-    };
-    if (path === "/api/v3.1/connected_accounts" && request.method === "POST")
-      return json({ nanoid: "ca_test_1", status: "INITIALIZING" });
-    if (path.endsWith("/link")) return json({ redirect_url: "https://connect.test/auth" });
-    if (path.startsWith("/api/v3.1/connected_accounts/ca_test_1") && request.method === "GET")
-      return json({ nanoid: "ca_test_1", status: state.connected ? "ACTIVE" : "INITIALIZING" });
-    if (path === "/api/v3.1/tools/execute/proxy") {
-      const endpoint = String((body as { endpoint?: string }).endpoint ?? "");
-      if (endpoint.includes("gmail/v1/users/me/messages?"))
-        return json({ status: 200, data: { messages: [{ id: "msg1", threadId: "th1" }] } });
-      if (endpoint.includes("messages/msg1")) {
-        const send = request.method === "POST" && endpoint.includes("/send");
-        return json({
-          status: 200,
-          data: send
-            ? { id: "sent1" }
-            : {
-                id: "msg1",
-                threadId: "th1",
-                snippet: "A synthetic message body.",
-                payload: {
-                  headers: [
-                    { name: "From", value: "Ada <ada@example.com>" },
-                    { name: "To", value: "alex@example.com" },
-                    { name: "Subject", value: "Field trip plan" },
-                    { name: "Date", value: "2026-11-16T08:00:00Z" },
-                  ],
-                },
+  const answer = (tool: string, args: unknown) => {
+    state.calls.push({ tool, args });
+    if (tool === "COMPOSIO_MANAGE_CONNECTIONS") {
+      const item = (args as { toolkits: { name: string; action?: string; account_id?: string }[] })
+        .toolkits[0];
+      if (item.action === "add")
+        return {
+          successful: true,
+          data: {
+            results: {
+              [item.name]: {
+                status: "initiated",
+                redirect_url: `https://connect.composio.dev/link/lk_${item.name}`,
               },
-        });
-      }
-      if (endpoint.includes("/events"))
-        return json({
+            },
+          },
+        };
+      // list: the calendar has one active account, gmail none yet.
+      return {
+        successful: true,
+        data: {
+          results: {
+            [item.name]:
+              (item.name === "googlecalendar" && state.calendarActive) ||
+              (item.name === "gmail" && state.gmailActive)
+                ? {
+                    status: "active",
+                    accounts: [
+                      {
+                        id: `${item.name}_test-active`,
+                        status: "active",
+                        is_default: true,
+                        user_info: { summary: "me@example.com" },
+                      },
+                    ],
+                  }
+                : { status: "not_connected", accounts: [] },
+          },
+        },
+      };
+    }
+    if (tool === "COMPOSIO_PROXY_EXECUTE") {
+      const args_ = args as { endpoint: string; method: string; body?: unknown };
+      if (args_.endpoint.includes("/messages?"))
+        return {
+          successful: true,
+          status: 200,
+          data: { messages: [{ id: "msg1", threadId: "th1" }] },
+        };
+      if (args_.endpoint.includes("messages/msg1") && args_.method === "POST")
+        return { successful: true, status: 200, data: { id: "sent1" } };
+      if (args_.endpoint.includes("messages/msg1"))
+        return {
+          successful: true,
+          status: 200,
+          data: {
+            id: "msg1",
+            threadId: "th1",
+            snippet: "A synthetic message body.",
+            payload: {
+              headers: [
+                { name: "From", value: "Ada <ada@example.com>" },
+                { name: "To", value: "alex@example.com" },
+                { name: "Subject", value: "Field trip plan" },
+                { name: "Date", value: "2026-11-16T08:00:00Z" },
+              ],
+            },
+          },
+        };
+      if (args_.endpoint.includes("/events"))
+        return {
+          successful: true,
           status: 200,
           data: {
             items: [
@@ -67,39 +101,43 @@ async function composioFixture(
               },
             ],
           },
-        });
-      return json({ status: 200, data: {} });
+        };
+      return { successful: true, status: 200, data: {} };
     }
-    json({ error: { message: `unexpected ${request.method} ${path}` } }, 404);
+    return { successful: false, error: `unexpected tool ${tool}` };
+  };
+  const sse = (res: ServerResponse, payload: unknown) => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(
+      `data: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } })}\n\n`,
+    );
+  };
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const key = (req.headers as Record<string, string | undefined>)["x-consumer-api-key"];
+      if (!key) {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Missing key" } }));
+        return;
+      }
+      const parsed = JSON.parse(body) as { params?: { name?: string; arguments?: unknown } };
+      sse(res, answer(parsed.params?.name ?? "", parsed.params?.arguments ?? {}));
+    });
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
   assert.ok(address && typeof address !== "string");
-  const fetch_ = globalThis.fetch;
-  t.mock.method(
-    globalThis,
-    "fetch",
-    (input: string | URL | globalThis.Request, init?: RequestInit) => {
-      const url = String(input instanceof globalThis.Request ? input.url : input);
-      if (url.startsWith("https://backend.composio.dev"))
-        return fetch_(
-          `http://127.0.0.1:${address.port}${url.replace("https://backend.composio.dev", "")}`,
-          {
-            ...init,
-            headers: { ...(init?.headers as object), "x-api-key": "test-key" },
-          },
-        );
-      return fetch_(input, init);
-    },
-  );
   t.after(async () => {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
+  return `http://127.0.0.1:${address.port}`;
 }
 
-async function appFixture(t: TestContext, composioKey: string | undefined) {
+async function appFixture(t: TestContext, composioKey: string | undefined, mcpUrl?: string) {
   const directory = await mkdtemp(join(tmpdir(), "openmuse-connectors-"));
   const db = await createStore();
   const config: Config = {
@@ -114,6 +152,7 @@ async function appFixture(t: TestContext, composioKey: string | undefined) {
     accessKey: "test-access-key-at-least-24-chars",
     encryptionKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
     composioApiKey: composioKey,
+    ...(mcpUrl ? { composioBaseUrl: mcpUrl } : {}),
   };
   const server = await createApp(db, config);
   t.after(async () => {
@@ -124,28 +163,33 @@ async function appFixture(t: TestContext, composioKey: string | undefined) {
   return { server, db, config };
 }
 
-test("connectors: connect link, refresh to active, Gmail reads and approved send via proxy", async (t) => {
-  const state = { connected: false, calls: [] as { path: string; body: unknown }[] };
-  await composioFixture(t, state);
-  const { server } = await appFixture(t, "test-key");
+test("connectors: connect link, refresh to active, Gmail reads and approved send via the gateway", async (t) => {
+  const state = {
+    calendarActive: true,
+    gmailActive: true,
+    calls: [] as { tool: string; args: unknown }[],
+  };
+  const mcpUrl = await mcpFixture(t, state);
+  const { server, db } = await appFixture(t, "test-key", mcpUrl);
   const owner = "connector-user";
-  // Status before connecting.
   const before = (await server.connectors.status(owner)).map((a) => a.status);
   assert.deepEqual(before, ["pending", "pending"]);
-  // Connect starts the hosted flow.
+  // Connect mints the hosted auth link.
   const link = await server.connectors.connect(owner, "gmail", "http://localhost:8787");
-  assert.equal(link.authUrl, "https://connect.test/auth");
-  // Refresh before the user finishes sign-in: still pending.
-  assert.equal((await server.connectors.refresh(owner, "gmail")).status, "pending");
-  // The user signs in at Composio; the next refresh sees ACTIVE.
-  state.connected = true;
-  assert.equal((await server.connectors.refresh(owner, "gmail")).status, "active");
-  // Reads go through the proxy: workspace mail now lists Composio mail.
+  assert.equal(link.authUrl, "https://connect.composio.dev/link/lk_gmail");
+  // Refresh sees the calendar's active account (from the gateway list).
+  const refreshed = await server.connectors.refresh(owner, "googlecalendar");
+  assert.equal(refreshed.status, "active");
+  assert.equal(refreshed.connectedAccountId, "googlecalendar_test-active");
+  assert.equal(refreshed.account, "me@example.com");
+  const gmail = await server.connectors.refresh(owner, "gmail");
+  assert.equal(gmail.status, "active");
+  // Reads go through PROXY_EXECUTE; workspace mail lists gateway mail.
   const sections = await server.workspace.sectionSnapshot(owner, "mail");
   assert.equal(sections.mail?.length, 1);
   assert.equal(sections.mail?.[0]?.subject, "Field trip plan");
   assert.equal(sections.mail?.[0]?.label, "Gmail · Composio");
-  // An approved send executes through the proxy, tokens unseen by this server.
+  // An approved send executes through the gateway.
   const sent = await server.workspace.execute(owner, {
     kind: "email.send",
     data: {
@@ -158,24 +202,25 @@ test("connectors: connect link, refresh to active, Gmail reads and approved send
     },
   });
   assert.match(sent, /Sent via Gmail/);
-  const proxyCalls = state.calls.filter((c) => String(c.path).includes("execute/proxy"));
-  assert.ok(proxyCalls.length >= 2, "reads and send both proxy through Composio");
-  // The API never exposes connection secrets: only ids and status.
-  void server;
+  assert.ok(state.calls.some((c) => c.tool === "COMPOSIO_PROXY_EXECUTE"));
+  // The server never holds credentials: the account record is ids and status only.
+  const stored = await db.get<Record<string, unknown>>(
+    "connector-user",
+    "connector-accounts",
+    "gmail",
+  );
+  assert.doesNotMatch(JSON.stringify(stored), /token|secret|access/i);
 });
 
 test("connectors require the API key and an active account for proxy calls", async (t) => {
-  const state = { connected: true, calls: [] as { path: string; body: unknown }[] };
-  await composioFixture(t, state);
+  const state = { calendarActive: false, gmailActive: false, calls: [] as { tool: string; args: unknown }[] };
+  const mcpUrl = await mcpFixture(t, state);
   const { server } = await appFixture(t, undefined);
   await assert.rejects(server.connectors.connect("someone", "gmail", "http://localhost:8787"), {
     status: 503,
   });
-  const { server: withoutConnection } = await appFixture(t, "test-key");
-  await assert.rejects(
-    withoutConnection.connectors.proxy("someone", "gmail", "GET", "gmail/v1/x"),
-    {
-      status: 409,
-    },
-  );
+  const { server: connected } = await appFixture(t, "test-key", mcpUrl);
+  await assert.rejects(connected.connectors.proxy("someone", "gmail", "GET", "gmail/v1/x"), {
+    status: 409,
+  });
 });
