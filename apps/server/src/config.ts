@@ -195,6 +195,8 @@ export function readConfig(): Config {
     computerProvider,
     computerE2bTemplate: process.env.COMPUTER_E2B_TEMPLATE?.trim() || "desktop",
     e2bApiKey,
+    composioApiKey: process.env.COMPOSIO_API_KEY?.trim() || undefined,
+    composioBaseUrl: process.env.COMPOSIO_BASE_URL?.trim() || undefined,
     allowedOrigins: (
       process.env.ALLOWED_ORIGINS ?? "http://localhost:8081,http://127.0.0.1:8081"
     ).split(","),

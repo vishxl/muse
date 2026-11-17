@@ -116,3 +116,19 @@ test("computer provider defaults to Docker and e2b-desktop requires a server-sid
     }
   }
 });
+
+test("readConfig picks connector credentials up from the environment", async (t) => {
+  // Regression: the COMPOSIO read once existed only on the interface, so a
+  // real deployment reported configured:false while object-built tests passed.
+  const previous = process.env.COMPOSIO_API_KEY;
+  process.env.COMPOSIO_API_KEY = "ck_plumbing_regression_key";
+  delete process.env.COMPOSIO_BASE_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.COMPOSIO_API_KEY;
+    else process.env.COMPOSIO_API_KEY = previous;
+  });
+  const { readConfig } = await import("../apps/server/src/config.ts");
+  const config = readConfig();
+  assert.equal(config.composioApiKey, "ck_plumbing_regression_key");
+  assert.equal(config.composioBaseUrl, undefined);
+});
