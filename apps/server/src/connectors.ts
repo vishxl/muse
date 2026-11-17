@@ -13,7 +13,7 @@ import { AppError } from "./errors.ts";
  * Apache-2.0) — see NOTICE.
  */
 
-const BASE = "https://backend.composio.dev";
+const DEFAULT_BASE = "https://backend.composio.dev";
 export const TOOLKITS = ["gmail", "googlecalendar"] as const;
 export type Toolkit = (typeof TOOLKITS)[number];
 
@@ -39,6 +39,10 @@ export class Connectors {
 
   configured(): boolean {
     return Boolean(this.config.composioApiKey);
+  }
+
+  private base(): string {
+    return this.config.composioBaseUrl?.replace(/\/$/, "") || DEFAULT_BASE;
   }
 
   private headers(): HeadersInit {
@@ -76,7 +80,7 @@ export class Connectors {
         503,
       );
     if (!TOOLKITS.includes(toolkit)) throw new AppError("Unknown toolkit", 404);
-    const response = await fetch(`${BASE}/api/v3.1/connected_accounts`, {
+    const response = await fetch(`${this.base()}/api/v3.1/connected_accounts`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify({
@@ -94,11 +98,14 @@ export class Connectors {
     const created = accountResponse.parse(await response.json());
     // Composio returns a redirect URL for managed auth; prefer an explicit
     // auth-link session when the create response does not carry one.
-    const linkResponse = await fetch(`${BASE}/api/v3.1/connected_accounts/${created.nanoid}/link`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify({}),
-    });
+    const linkResponse = await fetch(
+      `${this.base()}/api/v3.1/connected_accounts/${created.nanoid}/link`,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify({}),
+      },
+    );
     const link = linkResponse.ok
       ? z.object({ redirect_url: z.string().url() }).parse(await linkResponse.json()).redirect_url
       : null;
@@ -118,7 +125,7 @@ export class Connectors {
     if (!record?.connectedAccountId)
       throw new AppError("No connection started for this toolkit", 404);
     const response = await fetch(
-      `${BASE}/api/v3.1/connected_accounts/${record.connectedAccountId}`,
+      `${this.base()}/api/v3.1/connected_accounts/${record.connectedAccountId}`,
       { headers: this.headers() },
     );
     if (!response.ok)
@@ -136,7 +143,7 @@ export class Connectors {
   async disconnect(owner: string, toolkit: Toolkit) {
     const record = await this.account(owner, toolkit);
     if (record?.connectedAccountId) {
-      await fetch(`${BASE}/api/v3.1/connected_accounts/${record.connectedAccountId}`, {
+      await fetch(`${this.base()}/api/v3.1/connected_accounts/${record.connectedAccountId}`, {
         method: "DELETE",
         headers: this.headers(),
       }).catch(() => {});
@@ -162,7 +169,7 @@ export class Connectors {
         `Connect ${toolkit} in Connections first (requires COMPOSIO_API_KEY on the server)`,
         409,
       );
-    const response = await fetch(`${BASE}/api/v3.1/tools/execute/proxy`, {
+    const response = await fetch(`${this.base()}/api/v3.1/tools/execute/proxy`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify({

@@ -64,6 +64,8 @@ export interface Config {
   browserIdleTtlMs?: number;
   /** Composio API key: managed Gmail/Calendar connections without a Google Cloud project. */
   composioApiKey?: string;
+  /** Composio API base for the project's environment (default: production backend). */
+  composioBaseUrl?: string;
   webSearchEnabled?: boolean;
   computerEnabled?: boolean;
   computerImage?: string;
