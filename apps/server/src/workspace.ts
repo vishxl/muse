@@ -78,6 +78,11 @@ export class WorkspaceService {
     owner: string,
     options: { calendarId?: string; timeMin?: string; timeMax?: string } = {},
   ) {
+    if (this.config.mode === "live" && !(await this.googleAuth.tokens(owner))) {
+      if (await this.composioActive(owner))
+        return { events: await this.composioEvents(owner, options), truncated: false };
+      return null;
+    }
     const connection = await this.connection(owner);
     if (!connection) return null;
     if (this.config.mode === "live")
@@ -124,6 +129,14 @@ export class WorkspaceService {
     return result;
   }
   async thread(owner: string, id: string) {
+    if (this.config.mode === "live" && !(await this.googleAuth.tokens(owner))) {
+      if (await this.composioActive(owner)) {
+        const mail = await this.composioThread(owner, id);
+        if (!mail.length) throw new AppError("Mail thread not found", 404);
+        return this.cacheMail(owner, mail, "composio");
+      }
+      throw new AppError("Google is disconnected", 409);
+    }
     const connection = await this.connection(owner);
     if (!connection) throw new AppError("Google is disconnected", 409);
     const mail =
@@ -138,6 +151,13 @@ export class WorkspaceService {
     return mail.sort((a, b) => a.date.localeCompare(b.date));
   }
   async searchMail(owner: string, query: string) {
+    if (this.config.mode === "live" && !(await this.googleAuth.tokens(owner))) {
+      if (await this.composioActive(owner)) {
+        const mail = await this.composioMail(owner, query || undefined);
+        return this.cacheMail(owner, mail, "composio");
+      }
+      throw new AppError("Google is disconnected", 409);
+    }
     const connection = await this.connection(owner);
     if (!connection) throw new AppError("Google is disconnected", 409);
     if (this.config.mode === "live")
@@ -404,6 +424,43 @@ export class WorkspaceService {
       (await this.connectors.active(owner, "googlecalendar"))
     );
   }
+  /** Map a Gmail API message (metadata form) onto the app's Mail shape. */
+  private gmailToMail(detail: {
+    id: string;
+    threadId: string;
+    snippet?: string;
+    payload?: { headers?: { name: string; value: string }[] };
+  }): Mail {
+    const header = (name: string) =>
+      detail.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+    const from = header("from");
+    return {
+      id: detail.id,
+      threadId: detail.threadId,
+      from,
+      sender: from.replace(/.*[<\s]/, "").replace(/>$/, ""),
+      to: header("to").split(/,\s*/).filter(Boolean),
+      subject: header("subject") || "(no subject)",
+      body: detail.snippet ?? "",
+      date: header("date") || new Date(0).toISOString(),
+      unread: false,
+      label: "Gmail · Composio",
+      attachments: [],
+    };
+  }
+  /** One Gmail thread through Composio's proxy. */
+  private async composioThread(owner: string, id: string): Promise<Mail[]> {
+    if (!(await this.requireConnectors().active(owner, "gmail"))) return [];
+    const thread = (await this.requireConnectors().proxy(
+      owner,
+      "gmail",
+      "GET",
+      `gmail/v1/users/me/threads/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date`,
+    )) as {
+      messages?: Parameters<WorkspaceService["gmailToMail"]>[0][];
+    };
+    return (thread?.messages ?? []).slice(0, 20).map((m) => this.gmailToMail(m));
+  }
   /** Recent Gmail threads through Composio's proxy; credentials stay at Composio. */
   private async composioMail(owner: string, query?: string): Promise<Mail[]> {
     if (!(await this.requireConnectors().active(owner, "gmail"))) return [];
@@ -428,30 +485,18 @@ export class WorkspaceService {
         snippet?: string;
         payload?: { headers?: { name: string; value: string }[] };
       };
-      const header = (name: string) =>
-        detail.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
-      const from = header("from");
-      mail.push({
-        id: detail.id,
-        threadId: detail.threadId,
-        from,
-        sender: from.replace(/.*[<\s]/, "").replace(/>$/, ""),
-        to: header("to").split(/,\s*/).filter(Boolean),
-        subject: header("subject") || "(no subject)",
-        body: detail.snippet ?? "",
-        date: header("date") || new Date(0).toISOString(),
-        unread: false,
-        label: "Gmail · Composio",
-        attachments: [],
-      });
+      mail.push(this.gmailToMail(detail));
     }
     return mail;
   }
-  /** Upcoming calendar events through Composio's proxy. */
-  private async composioEvents(owner: string): Promise<CalendarEvent[]> {
+  /** Calendar events through Composio's proxy, defaulting to the coming week. */
+  private async composioEvents(
+    owner: string,
+    options: { timeMin?: string; timeMax?: string } = {},
+  ): Promise<CalendarEvent[]> {
     if (!(await this.requireConnectors().active(owner, "googlecalendar"))) return [];
-    const timeMin = new Date().toISOString();
-    const timeMax = new Date(Date.now() + 7 * 86400_000).toISOString();
+    const timeMin = options.timeMin ?? new Date().toISOString();
+    const timeMax = options.timeMax ?? new Date(Date.now() + 7 * 86400_000).toISOString();
     const params = new URLSearchParams({
       timeMin,
       timeMax,
@@ -463,7 +508,9 @@ export class WorkspaceService {
       owner,
       "googlecalendar",
       "GET",
-      `calendar/v3/calendars/primary/events?${params}`,
+      // The gateway proxy resolves relative endpoints against the toolkit's
+      // API base; Google's base needs the absolute URL here.
+      `https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`,
     )) as {
       items?: {
         id: string;
