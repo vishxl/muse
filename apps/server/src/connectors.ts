@@ -228,20 +228,26 @@ export class Connectors {
         `Connect ${toolkit} in Connections first (requires COMPOSIO_API_KEY on the server)`,
         409,
       );
+    // The gateway wraps the provider response: {successful, data:{status,
+    // headers, data}, error} — the provider's own JSON sits at data.data.
     const payload = (await this.call("COMPOSIO_PROXY_EXECUTE", {
       toolkit_slug: toolkit,
       endpoint,
       method,
       body,
-    })) as { successful?: boolean; status?: number; data?: unknown; error?: string };
+    })) as {
+      successful?: boolean;
+      data?: { status?: number; data?: unknown };
+      error?: string;
+    };
     if (payload.successful === false)
       throw new AppError(
         `Composio proxy call failed: ${String(payload.error ?? "unknown").slice(0, 200)}`,
         502,
       );
-    const status = typeof payload.status === "number" ? payload.status : 200;
+    const status = typeof payload.data?.status === "number" ? payload.data.status : 200;
     if (status >= 400) throw new AppError(`Provider API error (${status})`, 502);
-    return payload.data;
+    return payload.data?.data;
   }
 
   /** True when this owner's Gmail read/write runs through Composio. */

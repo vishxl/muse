@@ -61,48 +61,37 @@ async function mcpFixture(
     }
     if (tool === "COMPOSIO_PROXY_EXECUTE") {
       const args_ = args as { endpoint: string; method: string; body?: unknown };
+      const wrap = (data: unknown, status = 200) => ({ successful: true, data: { status, data } });
       if (args_.endpoint.includes("/messages?"))
-        return {
-          successful: true,
-          status: 200,
-          data: { messages: [{ id: "msg1", threadId: "th1" }] },
-        };
+        return wrap({ messages: [{ id: "msg1", threadId: "th1" }] });
       if (args_.endpoint.includes("messages/msg1") && args_.method === "POST")
-        return { successful: true, status: 200, data: { id: "sent1" } };
+        return wrap({ id: "sent1" });
       if (args_.endpoint.includes("messages/msg1"))
-        return {
-          successful: true,
-          status: 200,
-          data: {
-            id: "msg1",
-            threadId: "th1",
-            snippet: "A synthetic message body.",
-            payload: {
-              headers: [
-                { name: "From", value: "Ada <ada@example.com>" },
-                { name: "To", value: "alex@example.com" },
-                { name: "Subject", value: "Field trip plan" },
-                { name: "Date", value: "2026-11-16T08:00:00Z" },
-              ],
-            },
-          },
-        };
-      if (args_.endpoint.includes("/events"))
-        return {
-          successful: true,
-          status: 200,
-          data: {
-            items: [
-              {
-                id: "ev1",
-                summary: "Museum visit",
-                start: { dateTime: "2026-11-17T10:00:00Z" },
-                end: { dateTime: "2026-11-17T11:00:00Z" },
-              },
+        return wrap({
+          id: "msg1",
+          threadId: "th1",
+          snippet: "A synthetic message body.",
+          payload: {
+            headers: [
+              { name: "From", value: "Ada <ada@example.com>" },
+              { name: "To", value: "alex@example.com" },
+              { name: "Subject", value: "Field trip plan" },
+              { name: "Date", value: "2026-11-16T08:00:00Z" },
             ],
           },
-        };
-      return { successful: true, status: 200, data: {} };
+        });
+      if (args_.endpoint.includes("/events"))
+        return wrap({
+          items: [
+            {
+              id: "ev1",
+              summary: "Museum visit",
+              start: { dateTime: "2026-11-17T10:00:00Z" },
+              end: { dateTime: "2026-11-17T11:00:00Z" },
+            },
+          ],
+        });
+      return wrap({});
     }
     return { successful: false, error: `unexpected tool ${tool}` };
   };
@@ -213,7 +202,11 @@ test("connectors: connect link, refresh to active, Gmail reads and approved send
 });
 
 test("connectors require the API key and an active account for proxy calls", async (t) => {
-  const state = { calendarActive: false, gmailActive: false, calls: [] as { tool: string; args: unknown }[] };
+  const state = {
+    calendarActive: false,
+    gmailActive: false,
+    calls: [] as { tool: string; args: unknown }[],
+  };
   const mcpUrl = await mcpFixture(t, state);
   const { server } = await appFixture(t, undefined);
   await assert.rejects(server.connectors.connect("someone", "gmail", "http://localhost:8787"), {
