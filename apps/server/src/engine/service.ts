@@ -235,7 +235,7 @@ export class AgentService {
       evidence: [],
       input: input.input,
       state: {
-        connectionId: (await this.workspace.connection(owner))?.id ?? null,
+        connectionId: (await this.workspace.sourceConnectionId(owner)) ?? null,
         ...(held && input.kind === "monitor" ? { initializingMonitor: true } : {}),
       },
       createdAt: date(),
@@ -915,8 +915,14 @@ export class AgentService {
     context: TaskContext,
   ) {
     await context.guard();
-    const connection = await this.workspace.connection(owner);
-    if (connection?.id !== task.state.connectionId)
+    // Connection identity: native Google or the managed (Composio) path. A
+    // task prepared under the managed path stores "composio"; a pre-existing
+    // task with no recorded connection is tolerated against it.
+    const connection = await this.workspace.sourceConnectionId(owner);
+    if (
+      connection !== task.state.connectionId &&
+      !(task.state.connectionId === null && connection === "composio")
+    )
       throw new AppError(
         "Google connection changed during this task. Start a new task using the current account.",
         409,

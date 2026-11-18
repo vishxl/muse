@@ -207,6 +207,10 @@ test("connectors: connect link, refresh to active, Gmail reads and approved send
         String((c.args as { endpoint?: string }).endpoint).includes("/drafts"),
     ),
   );
+  // Task preparation pins the managed path: a task created under an active
+  // managed connection records "composio" and passes the identity check.
+  const task = await server.agent.createTask(owner, { prompt: "Send the draft" });
+  assert.equal(task.state.connectionId, "composio");
   // The server never holds credentials: the account record is ids and status only.
   const stored = await db.get<Record<string, unknown>>(
     "connector-user",

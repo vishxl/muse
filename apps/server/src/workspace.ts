@@ -49,9 +49,12 @@ export class WorkspaceService {
     return tokens ? { id: tokens.connectionId, account: tokens.account } : null;
   }
   async connected(owner: string) {
-    return this.config.mode === "sample"
-      ? (await this.db.get<{ enabled: boolean }>(owner, "settings", "google"))?.enabled !== false
-      : Boolean(await this.googleAuth.tokens(owner));
+    if (this.config.mode === "sample")
+      return (await this.db.get<{ enabled: boolean }>(owner, "settings", "google"))?.enabled !== false;
+    // Native Google or a managed connector both count as connected.
+    return (
+      Boolean(await this.googleAuth.tokens(owner)) || (await this.composioActive(owner))
+    );
   }
   async calendars(owner: string) {
     const connection = await this.connection(owner);
@@ -313,8 +316,15 @@ export class WorkspaceService {
   ): Promise<{ mail: Mail[]; events: CalendarEvent[]; connected: boolean }> {
     let mail: Mail[] = [];
     let events: CalendarEvent[] = [];
-    const connected = await this.connected(owner);
-    if (this.config.mode === "live" && !connected && (await this.composioActive(owner))) {
+    // Which source backs the reads: native Google or the managed connector.
+    // "connected" alone cannot decide this — a managed connection also counts.
+    const nativeConnected =
+      this.config.mode === "live" && Boolean(await this.googleAuth.tokens(owner));
+    const connected =
+      this.config.mode === "sample"
+        ? (await this.db.get<{ enabled: boolean }>(owner, "settings", "google"))?.enabled !== false
+        : nativeConnected || (await this.composioActive(owner));
+    if (this.config.mode === "live" && !nativeConnected && connected) {
       // Managed connectors: read Gmail/Calendar through Composio's proxy.
       const [mailList, events] = await Promise.all([
         wantMail ? this.composioMail(owner, query) : Promise.resolve([] as Mail[]),
@@ -324,7 +334,7 @@ export class WorkspaceService {
       for (const event of events) await this.db.put(owner, "events", event);
       return { mail, events, connected: true };
     }
-    if (this.config.mode === "live" && connected) {
+    if (this.config.mode === "live" && nativeConnected) {
       const connection = await this.connection(owner);
       if (!connection) throw new AppError("Google is disconnected", 409);
       const google = this.google(owner, connection.id);
@@ -416,6 +426,19 @@ export class WorkspaceService {
   private requireConnectors(): Connectors {
     if (!this.connectors) throw new AppError("Managed connectors are not wired up", 503);
     return this.connectors;
+  }
+  /**
+   * The identity of whichever mail/calendar source backs this owner: the
+   * native Google connection id, or "composio" when a managed connection is
+   * active. Task preparation pins this so a mid-task account change still
+   * invalidates prepared actions, while the managed path validates cleanly.
+   */
+  async sourceConnectionId(owner: string): Promise<string | null> {
+    if (this.config.mode === "live" && !(await this.googleAuth.tokens(owner))) {
+      if (await this.composioActive(owner)) return "composio";
+      return null;
+    }
+    return (await this.connection(owner))?.id ?? null;
   }
   private async composioActive(owner: string): Promise<boolean> {
     if (!this.connectors?.configured()) return false;

@@ -43,7 +43,13 @@ export async function createApp(
       workspace.execute(owner, input, connectionId, targetVersion),
     prepare: (owner, input, connectionId) => workspace.prepare(owner, input, connectionId),
     connected: (owner) => workspace.connected(owner),
-    connection: (owner) => workspace.connection(owner),
+    // The managed (Composio) path is a valid connection identity too.
+    connection: async (owner) => {
+      const native = await workspace.connection(owner);
+      if (native) return native;
+      const managed = await workspace.sourceConnectionId(owner);
+      return managed ? { id: managed, account: "managed connector" } : null;
+    },
   });
   const browser = new BrowserService(db, config, auth, files);
   const computer = new ComputerService(db, config, options.docker);
