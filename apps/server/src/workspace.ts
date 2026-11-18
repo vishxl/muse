@@ -536,21 +536,43 @@ export class WorkspaceService {
     }));
   }
   /** Execute a reviewed write through Composio; the review already happened. */
+  /** RFC 2822 message for the Gmail API, base64url-encoded. */
+  private gmailRaw(draft: { to: string[]; subject: string; body: string }): string {
+    const boundary = `openmuse-${Date.now()}`;
+    const body = `--${boundary}\r\nContent-Type: text/plain; charset="UTF-8"\r\n\r\n${draft.body}\r\n--${boundary}--`;
+    return Buffer.from(
+      `To: ${draft.to.join(", ")}\r\nSubject: ${draft.subject}\r\nContent-Type: multipart/alternative; boundary="${boundary}"\r\n\r\n${body}`,
+    ).toString("base64url");
+  }
+  /**
+   * Save a draft in the connected mailbox (a private, reversible write — no
+   * review needed; sending is what requires approval).
+   */
+  async saveDraft(
+    owner: string,
+    draft: { to: string[]; subject: string; body: string },
+  ): Promise<{ id: string }> {
+    if (this.config.mode !== "live" || !(await this.composioActive(owner)))
+      throw new AppError("Saving drafts needs a managed Gmail connection", 409);
+    const result = (await this.requireConnectors().proxy(
+      owner,
+      "gmail",
+      "POST",
+      "gmail/v1/users/me/drafts",
+      { message: { raw: this.gmailRaw(draft) } },
+    )) as { id?: string };
+    return { id: result?.id ?? "" };
+  }
   private async composioExecute(owner: string, input: ProposalInput): Promise<string> {
     if (input.kind === "email.send") {
       const draft = input.data;
-      const boundary = `openmuse-${Date.now()}`;
-      const body = `--${boundary}\r\nContent-Type: text/plain; charset="UTF-8"\r\n\r\n${draft.body}\r\n--${boundary}--`;
-      const raw = Buffer.from(
-        `To: ${draft.to.join(", ")}\r\nSubject: ${draft.subject}\r\nContent-Type: multipart/alternative; boundary="${boundary}"\r\n\r\n${body}`,
-      ).toString("base64url");
       await this.requireConnectors().proxy(
         owner,
         "gmail",
         "POST",
         "gmail/v1/users/me/messages/send",
         {
-          raw,
+          raw: this.gmailRaw(draft),
         },
       );
       return "Sent via Gmail (managed connection)";

@@ -62,6 +62,7 @@ async function mcpFixture(
     if (tool === "COMPOSIO_PROXY_EXECUTE") {
       const args_ = args as { endpoint: string; method: string; body?: unknown };
       const wrap = (data: unknown, status = 200) => ({ successful: true, data: { status, data } });
+      if (args_.endpoint.includes("/drafts")) return wrap({ id: "draft1" });
       if (args_.endpoint.includes("/messages?"))
         return wrap({ messages: [{ id: "msg1", threadId: "th1" }] });
       if (args_.endpoint.includes("messages/msg1") && args_.method === "POST")
@@ -192,6 +193,20 @@ test("connectors: connect link, refresh to active, Gmail reads and approved send
   });
   assert.match(sent, /Sent via Gmail/);
   assert.ok(state.calls.some((c) => c.tool === "COMPOSIO_PROXY_EXECUTE"));
+  // Drafts save through the gateway without a review (only sending is reviewed).
+  const draft = await server.workspace.saveDraft(owner, {
+    to: ["ada@example.com"],
+    subject: "Field trip",
+    body: "The trip is confirmed for Friday.",
+  });
+  assert.equal(draft.id, "draft1");
+  assert.ok(
+    state.calls.some(
+      (c) =>
+        c.tool === "COMPOSIO_PROXY_EXECUTE" &&
+        String((c.args as { endpoint?: string }).endpoint).includes("/drafts"),
+    ),
+  );
   // The server never holds credentials: the account record is ids and status only.
   const stored = await db.get<Record<string, unknown>>(
     "connector-user",
