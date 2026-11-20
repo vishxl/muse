@@ -7,6 +7,11 @@ import { backgroundFailure } from "./log.ts";
 type Row = { data: Record<string, unknown> };
 interface Database {
   query: (sql: string, params?: unknown[]) => Promise<{ rows: Row[] }>;
+  transaction?: <T>(
+    fn: (tx: {
+      query: (sql: string, params?: unknown[]) => Promise<{ rows: Row[] }>;
+    }) => Promise<T>,
+  ) => Promise<T>;
   close: () => Promise<void>;
 }
 
@@ -204,6 +209,24 @@ export class Store {
     );
     return result.rows.length === 1;
   }
+
+  /**
+   * Run mutations inside one database transaction (PGlite `transaction()` /
+   * pg `BEGIN … COMMIT` on a checked-out client). Falls back to sequential
+   * queries when the backing database exposes no transaction surface — callers
+   * that need strict atomicity must check `canTransact` first.
+   */
+  async transaction<T>(fn: (tx: Store) => Promise<T>): Promise<T | null> {
+    if (!this.db.transaction) {
+      await fn(this);
+      return null;
+    }
+    return this.db.transaction(async (tx) => fn(new Store(tx as Database)));
+  }
+
+  get canTransact() {
+    return Boolean(this.db.transaction);
+  }
 }
 
 /** Idle clients can be disconnected by a database restart; without a listener pg's `error` event crashes the process. */
@@ -219,13 +242,48 @@ export async function createStore(
   let database: Database;
   if (options.databaseUrl) {
     const pool = createPool(options.databaseUrl);
-    database = { query: async (sql, params) => pool.query(sql, params), close: () => pool.end() };
+    database = {
+      query: async (sql, params) => {
+        const client = await pool.connect();
+        try {
+          const result = await client.query(sql, params);
+          return { rows: result.rows as Row[] };
+        } finally {
+          client.release();
+        }
+      },
+      transaction: async <T>(
+        fn: (tx: {
+          query: (sql: string, params?: unknown[]) => Promise<{ rows: Row[] }>;
+        }) => Promise<T>,
+      ): Promise<T> => {
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          const result = await fn({
+            query: async (sql, params) => {
+              const out = await client.query(sql, params);
+              return { rows: out.rows as Row[] };
+            },
+          });
+          await client.query("COMMIT");
+          return result;
+        } catch (error) {
+          await client.query("ROLLBACK").catch(() => {});
+          throw error;
+        } finally {
+          client.release();
+        }
+      },
+      close: () => pool.end(),
+    };
   } else {
     if (options.dataDir) await mkdir(dirname(options.dataDir), { recursive: true, mode: 0o700 });
     const embedded = new PGlite(options.dataDir);
     await embedded.waitReady;
     database = {
       query: (sql, params) => embedded.query<Row>(sql, params),
+      transaction: (fn) => embedded.transaction((tx) => fn(tx as never)),
       close: () => embedded.close(),
     };
   }

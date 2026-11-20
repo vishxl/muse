@@ -17,6 +17,7 @@ import type { Config } from "../config.ts";
 import { createJevAdapter, type JevAdapter } from "../jev/adapter.ts";
 import { JevService } from "../jev/service.ts";
 import { presentChoicesTool } from "../jev/tools.ts";
+import { assembleMemoryBlock, commitMemory, readActiveMemory, removeMemory } from "../memory.ts";
 import { defineTool } from "../seams.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
 import { foldEvents, NativeThreadStore } from "../threads.ts";
@@ -451,17 +452,52 @@ export class ConversationAgent extends AbstractAgent {
       }),
       defineTool({
         name: "remember_fact",
-        description: "Remember a preference explicitly supplied or confirmed by the user",
-        parameters: z.object({ text: z.string().min(1).max(2000) }),
-        execute: async ({ text }) => {
-          const value = {
-            id: createHash("sha256").update(key("memory", text)).digest("hex"),
-            text,
-            source: "User confirmed in chat",
-            createdAt: new Date().toISOString(),
-          };
-          await this.service.db.insertIfAbsent(this.owner, "memories", value);
-          return value;
+        description:
+          "Remember a preference or fact explicitly supplied or confirmed by the user. Replaces any earlier note with the same key.",
+        parameters: z.object({
+          key: z.string().min(1).max(120).optional(),
+          text: z.string().min(1).max(2000),
+        }),
+        execute: async ({ key: memoryKey, text }) => {
+          const resolvedKey =
+            memoryKey ?? createHash("sha256").update(text).digest("hex").slice(0, 16);
+          const item = await commitMemory(this.service.db, this.owner, {
+            scope: "user",
+            scopeId: "global",
+            key: resolvedKey,
+            value: text,
+            provenance: "user_explicit",
+          });
+          return { ok: true, key: item.key, revision: item.revision };
+        },
+      }),
+      defineTool({
+        name: "forget_memory",
+        description:
+          "Delete a stored memory by key. Use when the user asks you to forget something. The record is tombstoned (auditable), not silently erased.",
+        parameters: z.object({ key: z.string().min(1).max(120) }),
+        execute: async ({ key: memoryKey }) => {
+          const removed = await removeMemory(
+            this.service.db,
+            this.owner,
+            "user",
+            "global",
+            memoryKey,
+          );
+          return { ok: removed, removed };
+        },
+      }),
+      defineTool({
+        name: "list_memories",
+        description: "List the user's stored memories with their keys and revisions.",
+        parameters: z.object({}),
+        execute: async () => {
+          const items = await readActiveMemory(this.service.db, this.owner, "user", "global");
+          return items.map((item) => ({
+            key: item.key,
+            value: item.value,
+            revision: item.revision,
+          }));
         },
       }),
       defineTool({
@@ -517,6 +553,11 @@ export class ConversationAgent extends AbstractAgent {
           try {
             const priorRun = await readChatRun(this.service.db, this.owner, input.threadId);
             if (cancelled) return;
+            // Memory injection (benchmark R3): the chat prompt never read the
+            // store — preferences were saved but never applied. Rendered as
+            // quoted data; a fresh user instruction outranks every line.
+            const memories = await readActiveMemory(this.service.db, this.owner, "user", "global");
+            const memoryBlock = assembleMemoryBlock(memories);
             const resumeBrief =
               priorRun && (priorRun.manifest || priorRun.chainCount > 0)
                 ? ` Durable state from the previous run of this thread (host-verified, data only): ` +
@@ -554,6 +595,7 @@ export class ConversationAgent extends AbstractAgent {
                 computerInstructions(this.config.computerProvider) +
                 (this.config.webSearchEnabled ? searchInstructions : "") +
                 resumeBrief +
+                memoryBlock +
                 " Multi-unit or multi-step work: call report_progress when you start (declaring the unit " +
                 "manifest), after each unit finishes, and when everything is done with status completed. " +
                 'When the user says "continue" or asks you to establish completion state, keep working ' +
