@@ -43,7 +43,12 @@ async function chatFixture(t: TestContext, failure?: string) {
           },
     };
   });
-  const config = { ...fixture.config, agentBackend: "model", model: "openai/fixture" } as const;
+  const config = {
+    ...fixture.config,
+    agentBackend: "model",
+    model: "openai/fixture",
+    maxChatContinues: 0,
+  } as const;
   const server = await createApp(fixture.db, config);
   t.after(() => server.agent.stop());
   return {
@@ -274,7 +279,9 @@ for (const missing of ["workerUrl", "workerToken", "both"] as const) {
     const app = await createApp(fixture.db, config);
     t.after(() => app.agent.stop());
     await lastValueFrom(
-      new ConversationAgent(config, app.agent, "local-user").run(runInput()).pipe(toArray()),
+      new ConversationAgent({ ...config, maxChatContinues: 0 }, app.agent, "local-user")
+        .run(runInput())
+        .pipe(toArray()),
     );
     const chatCount = requests.length;
     assert.ok(chatCount > 0);

@@ -27,6 +27,90 @@ export interface Page<T> {
   cursor?: string;
 }
 
+/**
+ * Fold an AG-UI event log to messages, matching the client's replay. Pure so the
+ * chat continuation chain can fold its in-memory link events without re-reading
+ * the store.
+ */
+export function foldEvents(events: AGUIEvent[]): Message[] {
+  const messages: Message[] = [];
+  const byId = new Map<string, Message>();
+  const toolCallParent = new Map<string, string>();
+  for (const event of events) {
+    switch (event.type) {
+      case "TEXT_MESSAGE_START": {
+        const message: Message = {
+          id: event.messageId,
+          role: event.role === "developer" ? "system" : event.role,
+        };
+        byId.set(event.messageId, message);
+        messages.push(message);
+        break;
+      }
+      case "TEXT_MESSAGE_CONTENT": {
+        const message = byId.get(event.messageId);
+        if (message) message.content = (message.content ?? "") + event.delta;
+        break;
+      }
+      case "TEXT_MESSAGE_CHUNK": {
+        // Model runs stream CHUNKs (the client transforms them into
+        // brackets); the fold treats each new messageId as a new message.
+        const id = event.messageId as string;
+        let message = byId.get(id);
+        if (!message) {
+          message = {
+            id,
+            role: event.role === "developer" ? "system" : (event.role ?? "assistant"),
+          };
+          byId.set(id, message);
+          messages.push(message);
+        }
+        message.content = (message.content ?? "") + (event.delta ?? "");
+        break;
+      }
+      case "TOOL_CALL_START": {
+        const toolCall = {
+          id: event.toolCallId,
+          type: "function" as const,
+          function: { name: event.toolCallName, arguments: "" },
+        };
+        const parentId = event.parentMessageId ?? `call-${event.toolCallId}`;
+        const message = byId.get(parentId);
+        if (message) message.toolCalls = [...(message.toolCalls ?? []), toolCall];
+        else {
+          const parent: Message = {
+            id: parentId,
+            role: "assistant",
+            toolCalls: [toolCall],
+          };
+          byId.set(parentId, parent);
+          messages.push(parent);
+        }
+        toolCallParent.set(event.toolCallId, parentId);
+        break;
+      }
+      case "TOOL_CALL_ARGS": {
+        const message = byId.get(toolCallParent.get(event.toolCallId) ?? "");
+        if (message?.toolCalls?.[0]) message.toolCalls[0].function.arguments += event.delta;
+        break;
+      }
+      case "TOOL_CALL_RESULT": {
+        const message: Message = {
+          id: event.messageId,
+          role: "tool",
+          toolCallId: event.toolCallId,
+          content: event.content,
+        };
+        messages.push(message);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return messages;
+}
+
 /** Thread metadata plus the AG-UI event log, folded to messages for replay. */
 export interface ThreadRecord {
   id: string;
@@ -154,82 +238,7 @@ export class NativeThreadStore {
   async messages(owner: string, id: string): Promise<Message[]> {
     const log = await this.db.get<{ id: string; events: AGUIEvent[] }>(owner, "thread-events", id);
     if (!log) return [];
-    const messages: Message[] = [];
-    const byId = new Map<string, Message>();
-    const toolCallParent = new Map<string, string>();
-    for (const event of log.events as AGUIEvent[]) {
-      switch (event.type) {
-        case "TEXT_MESSAGE_START": {
-          const message: Message = {
-            id: event.messageId,
-            role: event.role === "developer" ? "system" : event.role,
-          };
-          byId.set(event.messageId, message);
-          messages.push(message);
-          break;
-        }
-        case "TEXT_MESSAGE_CONTENT": {
-          const message = byId.get(event.messageId);
-          if (message) message.content = (message.content ?? "") + event.delta;
-          break;
-        }
-        case "TEXT_MESSAGE_CHUNK": {
-          // Model runs stream CHUNKs (the client transforms them into
-          // brackets); the fold treats each new messageId as a new message.
-          const id = event.messageId as string;
-          let message = byId.get(id);
-          if (!message) {
-            message = {
-              id,
-              role: event.role === "developer" ? "system" : (event.role ?? "assistant"),
-            };
-            byId.set(id, message);
-            messages.push(message);
-          }
-          message.content = (message.content ?? "") + (event.delta ?? "");
-          break;
-        }
-        case "TOOL_CALL_START": {
-          const toolCall = {
-            id: event.toolCallId,
-            type: "function" as const,
-            function: { name: event.toolCallName, arguments: "" },
-          };
-          const parentId = event.parentMessageId ?? `call-${event.toolCallId}`;
-          const message = byId.get(parentId);
-          if (message) message.toolCalls = [...(message.toolCalls ?? []), toolCall];
-          else {
-            const parent: Message = {
-              id: parentId,
-              role: "assistant",
-              toolCalls: [toolCall],
-            };
-            byId.set(parentId, parent);
-            messages.push(parent);
-          }
-          toolCallParent.set(event.toolCallId, parentId);
-          break;
-        }
-        case "TOOL_CALL_ARGS": {
-          const message = byId.get(toolCallParent.get(event.toolCallId) ?? "");
-          if (message?.toolCalls?.[0]) message.toolCalls[0].function.arguments += event.delta;
-          break;
-        }
-        case "TOOL_CALL_RESULT": {
-          const message: Message = {
-            id: event.messageId,
-            role: "tool",
-            toolCallId: event.toolCallId,
-            content: event.content,
-          };
-          messages.push(message);
-          break;
-        }
-        default:
-          break;
-      }
-    }
-    return messages;
+    return foldEvents(log.events as AGUIEvent[]);
   }
 
   async remove(owner: string, id: string): Promise<void> {

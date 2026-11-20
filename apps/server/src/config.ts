@@ -56,6 +56,8 @@ export interface Config {
   maxAutoContinues?: number;
   /** Times a run that ended without completion gets one automatic follow-up. */
   maxCompletionNudges?: number;
+  /** Continuation links one chat run chain may spend before parking. */
+  maxChatContinues?: number;
   /** Per-task budget of automatic tool-error recoveries before escalation. */
   maxTaskRecoveries?: number;
   /** Concurrent browser sessions the worker opens for one deployment. */
