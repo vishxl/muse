@@ -166,12 +166,23 @@ export async function createBrowserManager(
         `Close an active session before opening another (limit ${maxSessions}).`,
         409,
       );
-    if (!sessions.has(id) && sessions.size >= 20)
-      throw new WorkerError(
-        "PROFILE_LIMIT",
-        "The worker has reached its 20 saved-profile limit.",
-        409,
-      );
+    if (!sessions.has(id) && sessions.size >= 20) {
+      // ponytail: evict the least-recently-used settled session instead of bricking the worker;
+      // the persisted map only ever grew before (close() kept entries), so 20 sessions = permanent lockout.
+      const settled = [...sessions.entries()]
+        .filter(([, s]) => s.status !== "active")
+        .sort((a, b) => a[1].updatedAt.localeCompare(b[1].updatedAt));
+      const victim = settled[0];
+      if (!victim)
+        throw new WorkerError(
+          "PROFILE_LIMIT",
+          "The worker has reached its 20 saved-profile limit.",
+          409,
+        );
+      const [victimId] = victim;
+      sessions.delete(victimId);
+      await rm(directory(victimId), { recursive: true, force: true });
+    }
     const previous = sessions.get(id);
     const profileDir = join(directory(id), "profile");
     const tempDirectory = join("/tmp", `openmuse-downloads-${id}`);
@@ -201,7 +212,8 @@ export async function createBrowserManager(
           "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
         ],
       });
-    } catch {
+    } catch (launchError) {
+      console.error("[browser] chromium launch failed:", launchError);
       if (!previous) await rm(directory(id), { recursive: true, force: true });
       await rm(tempDirectory, { recursive: true, force: true });
       throw new WorkerError(
