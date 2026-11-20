@@ -319,6 +319,46 @@ export class BrowserService {
       };
     });
   }
+
+  /**
+   * Interactive action on the thread's own browser session (benchmark R6):
+   * resolves the session from the chat-browsers binding, applies the action,
+   * and returns the refreshed page. Throws when no session exists yet — the
+   * model must call browse_web first to establish one.
+   */
+  async interactForThread(
+    owner: string,
+    threadId: string,
+    action: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) {
+    signal?.throwIfAborted();
+    const association = await this.db.get<ChatBrowser>(owner, "chat-browsers", threadId);
+    if (!association) throw new AppError("No browser session for this thread yet", 409);
+    const id = association.sessionId;
+    await this.serial(id, async () => {
+      signal?.throwIfAborted();
+      await this.get(owner, id);
+      await this.input(owner, id, action);
+    });
+    const page = await this.readOwned(owner, id, signal);
+    return {
+      sessionId: id,
+      ...page,
+      text: page.text.slice(0, 30_000),
+      truncated: page.truncated || page.text.length > 30_000,
+    };
+  }
+
+  /** The takeover/live-view surface for the thread's browser session. */
+  async takeoverForThread(owner: string, threadId: string) {
+    const association = await this.db.get<ChatBrowser>(owner, "chat-browsers", threadId);
+    if (!association) throw new AppError("No browser session for this thread yet", 409);
+    const session = await this.get(owner, association.sessionId);
+    const preview = await this.preview(owner, association.sessionId).catch(() => null);
+    return { sessionId: association.sessionId, session, preview };
+  }
+
   async close(owner: string, id: string) {
     return this.serial(id, async () => {
       await this.get(owner, id);

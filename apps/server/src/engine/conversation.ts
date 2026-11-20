@@ -360,6 +360,120 @@ export class ConversationAgent extends AbstractAgent {
                 }
               },
             }),
+            defineTool({
+              name: "browser_click",
+              description:
+                "Click an element on this thread's already-open browser page (use browse_web first). CSS selector or Playwright locator. Refuses password/payment/submit-like targets — those need human takeover.",
+              parameters: z.object({ selector: z.string().min(1).max(500) }),
+              execute: async ({ selector }) => {
+                const sensitive = /password|payment|checkout|credit.?card|confirm.?order/i.test(
+                  selector,
+                );
+                if (sensitive)
+                  return {
+                    error:
+                      "This target looks sensitive (password, payment or order confirmation). " +
+                      "Call request_human_takeover and let the user finish it.",
+                  };
+                try {
+                  return await this.service.browser.interactForThread(
+                    this.owner,
+                    input.threadId,
+                    { type: "clickSelector", selector },
+                    browserAbort.signal,
+                  );
+                } catch (error) {
+                  return { error: error instanceof Error ? error.message : "Click failed" };
+                }
+              },
+            }),
+            defineTool({
+              name: "browser_type",
+              description:
+                "Type text into a field on this thread's already-open browser page. CSS selector or Playwright locator. Refuses password fields — those need human takeover.",
+              parameters: z.object({
+                selector: z.string().min(1).max(500),
+                text: z.string().min(1).max(10_000),
+              }),
+              execute: async ({ selector, text }) => {
+                if (/password/i.test(selector))
+                  return {
+                    error:
+                      "Password fields require human takeover. Call request_human_takeover and let the user finish it.",
+                  };
+                try {
+                  return await this.service.browser.interactForThread(
+                    this.owner,
+                    input.threadId,
+                    { type: "fill", selector, text },
+                    browserAbort.signal,
+                  );
+                } catch (error) {
+                  return { error: error instanceof Error ? error.message : "Typing failed" };
+                }
+              },
+            }),
+            defineTool({
+              name: "browser_press",
+              description:
+                "Press a key on this thread's already-open browser page (Enter, Tab, Escape, arrows…).",
+              parameters: z.object({ key: z.string().min(1).max(20) }),
+              execute: async ({ key: pressedKey }) => {
+                try {
+                  return await this.service.browser.interactForThread(
+                    this.owner,
+                    input.threadId,
+                    { type: "key", key: pressedKey },
+                    browserAbort.signal,
+                  );
+                } catch (error) {
+                  return { error: error instanceof Error ? error.message : "Key press failed" };
+                }
+              },
+            }),
+            defineTool({
+              name: "browser_snapshot",
+              description:
+                "Re-read the current page of this thread's browser session: URL, title and page text. Use after click/type actions to see the result.",
+              parameters: z.object({}),
+              execute: async () => {
+                try {
+                  return await this.service.browser.interactForThread(
+                    this.owner,
+                    input.threadId,
+                    {},
+                    browserAbort.signal,
+                  );
+                } catch (error) {
+                  return { error: error instanceof Error ? error.message : "Snapshot failed" };
+                }
+              },
+            }),
+            defineTool({
+              name: "request_human_takeover",
+              description:
+                "Hand the browser to the user for a step you cannot or should not do (password entry, payment, sensitive confirmation). Returns the live-view URL. The user finishes the step and tells you to continue.",
+              parameters: z.object({ reason: z.string().min(1).max(500) }),
+              execute: async ({ reason }) => {
+                try {
+                  const takeover = await this.service.browser.takeoverForThread(
+                    this.owner,
+                    input.threadId,
+                  );
+                  return {
+                    handedOff: true,
+                    sessionId: takeover.sessionId,
+                    liveViewUrl: takeover.preview ?? null,
+                    reason,
+                  };
+                } catch (error) {
+                  return {
+                    handedOff: false,
+                    error: error instanceof Error ? error.message : "Takeover failed",
+                  };
+                }
+              },
+            }),
           ]
         : []),
       defineTool({

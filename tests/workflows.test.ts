@@ -638,7 +638,7 @@ test("task detail reads only the rows the task names, not the whole workspace", 
   let rows = 0;
   for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(db))) {
     if (
-      /^(put|remove|close|compareAndSwap|insertIfAbsent|updateCredential|recoverInterrupted)/.test(
+      /^(put|remove|close|compareAndSwap|insertIfAbsent|updateCredential|recoverInterrupted|transaction|canTransact)/.test(
         name,
       )
     )

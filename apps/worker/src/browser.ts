@@ -345,7 +345,9 @@ export async function createBrowserManager(
     input: (id: string, input: Record<string, unknown>) =>
       serial(id, async () => {
         const { page } = active(id);
-        const { type, x, y, key, text, deltaY } = input;
+        const { type, x, y, key, text, deltaY, selector, optionValue } = input;
+        const bounded = (value: unknown, max: number) =>
+          typeof value === "string" && value.length > 0 && value.length <= max ? value : null;
         if (
           type === "click" &&
           typeof x === "number" &&
@@ -375,6 +377,33 @@ export async function createBrowserManager(
           Math.abs(deltaY) <= 5000
         )
           await page.mouse.wheel(0, deltaY);
+        // Element-precise actions via Playwright locators (actionability checks
+        // built in): far safer for an LLM than coordinate math.
+        else if (
+          type === "clickSelector" &&
+          typeof selector === "string" &&
+          selector.length > 0 &&
+          selector.length <= 500
+        )
+          await page.click(selector, { timeout: 10_000 });
+        else if (
+          type === "fill" &&
+          typeof selector === "string" &&
+          selector.length > 0 &&
+          selector.length <= 500 &&
+          typeof text === "string" &&
+          text.length <= 10_000
+        )
+          await page.fill(selector, text, { timeout: 10_000 });
+        else if (
+          type === "select" &&
+          typeof selector === "string" &&
+          selector.length > 0 &&
+          selector.length <= 500 &&
+          typeof optionValue === "string" &&
+          optionValue.length <= 500
+        )
+          await page.selectOption(selector, optionValue, { timeout: 10_000 });
         else throw new WorkerError("INVALID_INPUT", "Unsupported browser input or coordinates.");
         return refresh(id);
       }),
