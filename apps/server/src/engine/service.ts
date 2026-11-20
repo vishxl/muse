@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { EventType } from "@ag-ui/core";
 import { z } from "zod";
 import {
   type AgentArtifact,
@@ -1150,6 +1151,35 @@ export class AgentService {
         task.id,
         `review:${task.actionId}`,
       );
+    }
+    // Post the outcome into the originating chat thread (task-threads binding,
+    // the chat-browsers pattern): the conversation transcript shows what the
+    // delegated task did even when it ran entirely on the worker.
+    const binding = await this.db.get<{ threadId: string }>(owner, "task-threads", task.id);
+    if (binding?.threadId) {
+      const outcomeText =
+        task.status === "succeeded"
+          ? `Task "${task.title}" finished. Result: ${task.result ?? "completed"}`
+          : task.status === "needs_attention"
+            ? `Task "${task.title}" needs attention: ${task.attention?.summary || task.error || task.title}`
+            : `Task "${task.title}" is ${task.status}.`;
+      const messageId = randomUUID();
+      const events = [
+        { type: EventType.TEXT_MESSAGE_START, messageId, role: "user" },
+        {
+          type: EventType.TEXT_MESSAGE_CONTENT,
+          messageId,
+          delta: `[Delegated task update · ${task.status}] ${outcomeText}`,
+        },
+        { type: EventType.TEXT_MESSAGE_END, messageId },
+      ];
+      // append (not a raw put): the thread-events record id IS the thread id and
+      // append extends its existing event array — a raw put would overwrite the
+      // whole transcript.
+      const { NativeThreadStore } = await import("../threads.ts");
+      await new NativeThreadStore(this.db)
+        .append(owner, binding.threadId, events as never)
+        .catch((error) => backgroundFailure("task outcome → thread", error));
     }
     const notice = z
       .object({ title: z.string(), body: z.string(), key: z.string() })
