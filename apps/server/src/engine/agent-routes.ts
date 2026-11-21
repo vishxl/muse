@@ -164,6 +164,30 @@ export function nativeAgentRoutes(o: {
       const name = threadName(latestUser?.content);
       if (name) await threads.renameIfUnnamed(owner, input.threadId, name).catch(() => {});
     }
+    // Steering delivery (benchmark R-autonomy): a chat message on a thread with
+    // a running delegated task is delivered to that task as a human steering
+    // input. The chat run still proceeds — the chat model acknowledges the user.
+    if (latestUser && typeof latestUser.content === "string") {
+      const bindings = (
+        await o.db.list<{ threadId: string; taskId?: string }>(owner, "task-threads")
+      ).filter((binding) => binding.threadId === input.threadId);
+      for (const binding of bindings) {
+        if (!binding.taskId) continue;
+        const bound = await o.db.get<{ id: string; status: string }>(
+          owner,
+          "tasks",
+          binding.taskId,
+        );
+        if (!bound || !["running", "queued", "needs_attention"].includes(bound.status)) continue;
+        await o.db.put(owner, "task-inputs", {
+          id: `steer-${randomUUID()}`,
+          taskId: bound.id,
+          from: "human",
+          text: latestUser.content,
+          createdAt: new Date().toISOString(),
+        });
+      }
+    }
     if (latestUser && typeof latestUser.content === "string")
       await threads
         .append(owner, input.threadId, [

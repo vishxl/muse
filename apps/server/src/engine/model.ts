@@ -9,6 +9,7 @@ import { computerInstructions, computerTools } from "../computer-tools.ts";
 import { assembleMemoryBlock, readActiveMemory } from "../memory.ts";
 import { defineTool } from "../seams.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
+import { markDelivered, markRead, pendingInputs } from "./inputs.ts";
 import { type RecoveryState, withRecovery } from "./recovery.ts";
 import type { AgentService } from "./service.ts";
 import { tanstackAgent } from "./tanstack-agent.ts";
@@ -188,6 +189,67 @@ export async function executeModelTask(
       z.object({ section: z.enum(["mail", "calendar", "files", "all"]) }),
       async ({ section }) => service.workspace.sectionSnapshot(owner, section),
     ),
+    ...(child
+      ? []
+      : [
+          tool(
+            "report_status",
+            "Report the state of this task to the orchestrator. Call this at meaningful points: progress to keep the record current, blocked only when a human must act (with the specific missing prerequisite), failed only when the work definitively cannot proceed, ready when the reviewed outcome is complete. An incomplete draft is blocked, not ready. A blocked/failed label alone is not a reason to stop messaging: if you can remedy or delegate the problem, keep working.",
+            z.object({
+              state: z.enum(["progress", "ready", "blocked", "failed", "dropped"]),
+              summary: z.string().min(1).max(2000),
+              question: z
+                .string()
+                .max(500)
+                .optional()
+                .describe(
+                  "One concrete question for the task owner, when a decision is needed. Optional and only with state progress or blocked.",
+                ),
+            }),
+            async ({ state: reportState, summary, question }) => {
+              if (question && reportState !== "progress" && reportState !== "blocked")
+                throw new Error(
+                  "A question can only be asked with state progress or blocked; use ready/failed/dropped without a question.",
+                );
+              task = await ctx.checkpoint({
+                state: {
+                  ...task.state,
+                  report: {
+                    state: reportState,
+                    summary,
+                    ...(question ? { question } : {}),
+                    at: new Date().toISOString(),
+                  },
+                },
+              });
+              if (reportState === "ready") {
+                const summaryText = `Ready: ${summary}`;
+                task = await ctx.checkpoint({ artifactIds: task.artifactIds });
+                outcome = await service.finish(task, ctx, summaryText);
+                return { complete: true, reported: "ready" };
+              }
+              if (reportState === "blocked" || reportState === "failed") {
+                outcome = {
+                  status: "needs_attention",
+                  error: `${reportState}: ${summary}`,
+                  attention: {
+                    reason: reportState,
+                    summary: `${reportState}: ${summary}${question ? ` — ${question}` : ""}`,
+                  },
+                };
+                return { reported: reportState, parked: true, question: question ?? null };
+              }
+              if (reportState === "dropped") {
+                outcome = {
+                  status: "cancelled",
+                  error: summary,
+                };
+                return { complete: true, reported: "dropped" };
+              }
+              return { reported: "progress", ok: true };
+            },
+          ),
+        ]),
     tool(
       "read_mail_thread",
       "Read the complete selected email thread",
@@ -617,6 +679,28 @@ export async function executeModelTask(
     );
     await runOnce();
   });
+  // Steering inputs (benchmark R-autonomy): human/automated messages delivered
+  // into the running task between model runs. Delivered/read tracking means a
+  // restart re-delivers only what the dead run never took.
+  for (;;) {
+    const pending = await pendingInputs(service.db, owner, task.id);
+    if (!pending.length) break;
+    for (const steering of pending) {
+      await markDelivered(service.db, owner, steering);
+      input.messages.push({
+        id: steering.id,
+        role: "user" as const,
+        content: `New input while you work (${steering.from}): ${steering.text}`,
+      });
+      await markRead(service.db, owner, steering);
+    }
+    await ctx.event("step", "Steering input received", `${pending.length} input(s) delivered`);
+    text = "";
+    await runOnce();
+    if (runError) throw new Error(runError);
+    if (text) await ctx.event("step", "Agent update", text.slice(0, 12000));
+    if (outcome) return outcome;
+  }
   if (runError) throw new Error(runError);
   if (text) await ctx.event("step", "Agent update", text.slice(0, 12000));
   if (outcome) return outcome;
@@ -635,7 +719,11 @@ export async function executeModelTask(
       role: "user",
       content:
         "You stopped without confirming completion. Either report completion with a summary " +
-        "(call finish_task), say what is blocking you (call ask_user), or continue the remaining steps.",
+        "(call finish_task), say what is blocking you (call ask_user), report the state " +
+        "(call report_status with progress/blocked/failed), or continue the remaining steps. " +
+        "There is no fixed round limit: file counts or failing checks alone are not reasons to " +
+        "stop — fix and validate them. Stop only when the work is genuinely done, a human must " +
+        "act, or the task cannot proceed.",
     });
     text = "";
     await runOnce();
