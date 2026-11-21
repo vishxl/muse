@@ -77,9 +77,23 @@ function sse(events: AsyncIterable<unknown>): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
+      // SSE keepalive: a comment frame every 15 s so proxies and undici's body
+      // timeout don't kill the connection during long tool executions
+      // (browser actions can run for minutes without emitting an event).
+      let lastActivity = Date.now();
+      const keepalive = setInterval(() => {
+        if (Date.now() - lastActivity > 14_000)
+          try {
+            controller.enqueue(encoder.encode(": keepalive\n\n"));
+          } catch {
+            /* stream already closed */
+          }
+      }, 5_000);
       try {
-        for await (const event of events)
+        for await (const event of events) {
+          lastActivity = Date.now();
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        }
       } catch (error) {
         // A failed stream still needs its terminal frame so the client stops reading.
         const message = error instanceof Error ? error.message : "Run failed";
@@ -87,6 +101,7 @@ function sse(events: AsyncIterable<unknown>): Response {
           encoder.encode(`data: ${JSON.stringify({ type: "RUN_ERROR", message })}\n\n`),
         );
       } finally {
+        clearInterval(keepalive);
         controller.close();
       }
     },
