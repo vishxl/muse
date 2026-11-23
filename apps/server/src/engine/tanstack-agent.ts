@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { type Message as AgUiMessage, type BaseEvent, EventType } from "@ag-ui/core";
 import {
   chat,
@@ -137,6 +137,18 @@ async function* runEvents(
   let afterToolCall = false;
   let steps = 0;
   let phase: "text" | "calling" | "results" = "text";
+  // Repeat guard: a model stuck in a degenerate loop (MEM-03 hit 476 identical
+  // report_progress calls) burns minutes of wall-clock per fingerprint. Same
+  // loop-detection pattern as engine/recovery.ts: sha256(tool+args). The first
+  // three executions go through; further identical calls get an error result
+  // without executing; at six the run ends with RUN_ERROR instead of spinning.
+  const callCounts = new Map<string, number>();
+  const REPEAT_EXEC_LIMIT = 3;
+  const REPEAT_RUN_LIMIT = 6;
+  const repeatKey = (toolName: string, args: unknown) =>
+    createHash("sha256")
+      .update(`${toolName}:${JSON.stringify(args ?? null)}`)
+      .digest("hex");
   try {
     const stream = chat({
       adapter: adapter(options.model),
@@ -147,7 +159,19 @@ async function* runEvents(
           name: tool.name,
           description: tool.description,
           inputSchema: tool.parameters as SchemaInput,
-        }).server((args) => tool.execute(args)),
+        }).server((args) => {
+          const key = repeatKey(tool.name, args);
+          const count = (callCounts.get(key) ?? 0) + 1;
+          callCounts.set(key, count);
+          if (count > REPEAT_RUN_LIMIT)
+            throw new Error(
+              `Tool ${tool.name} was called ${count} times with identical arguments. ` +
+                "The run is stuck in a loop and has been stopped.",
+            );
+          if (count > REPEAT_EXEC_LIMIT)
+            return `Error: identical call to ${tool.name} repeated ${count} times. Do different work, or finish the task.`;
+          return tool.execute(args);
+        }),
       ),
       agentLoopStrategy: (state) =>
         maxIterations(options.maxSteps)(state) && (options.shouldContinue?.() ?? true),

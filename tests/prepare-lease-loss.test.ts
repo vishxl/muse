@@ -51,7 +51,10 @@ async function setup() {
   const service = new AgentService(
     db,
     {} as never,
-    { connection: async () => ({ id: "conn-1" }), sourceConnectionId: async () => "conn-1" } as never,
+    {
+      connection: async () => ({ id: "conn-1" }),
+      sourceConnectionId: async () => "conn-1",
+    } as never,
     {} as never,
     actions,
     {} as never,

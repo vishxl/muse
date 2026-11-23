@@ -37,6 +37,18 @@ export function wellFormed<T>(value: T): T {
 
 export class Store {
   constructor(private readonly db: Database) {}
+  /**
+   * Detoast every row once. A SIGKILL mid-write can tear PGlite's TOAST table
+   * ("missing chunk number N"); later scans then spin inside the WASM engine
+   * instead of failing. Probing at boot turns that into a fast, clear error.
+   */
+  async integrityProbe(): Promise<void> {
+    await this.db.query("SELECT data FROM records");
+  }
+  /** Force a WAL checkpoint, shrinking the torn-write window on hard kills. */
+  async checkpoint(): Promise<void> {
+    await this.db.query("CHECKPOINT");
+  }
   async get<T = Record<string, unknown>>(
     owner: string,
     kind: string,

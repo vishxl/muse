@@ -20,6 +20,8 @@ export type ChatRunState = {
   /** Latest report_progress status; advisory evidence for the checker. */
   reported?: "running" | "waiting" | "completed";
   status: "running" | "completed" | "stalled" | "waiting";
+  /** User messages that arrived while a run was active, injected at the next link boundary. */
+  pendingUserTexts?: string[];
   updatedAt: string;
 };
 

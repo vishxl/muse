@@ -838,6 +838,12 @@ export class ConversationAgent extends AbstractAgent {
               : verdict.completionState;
           await saveChatRun(this.service.db, this.owner, state);
           if (verdict.action === "stop") {
+            // Deliver nothing post-hoc: queued messages are already in the
+            // thread log, so the next real turn answers them.
+            if (state.pendingUserTexts?.length) {
+              state.pendingUserTexts = [];
+              await saveChatRun(this.service.db, this.owner, state);
+            }
             if (verdict.completionState === "stalled" && verdict.nextUserText)
               subscriber.next({
                 type: EventType.TEXT_MESSAGE_CHUNK,
@@ -860,6 +866,29 @@ export class ConversationAgent extends AbstractAgent {
             ...(foldEvents(linkEvents as never) as unknown as RunAgentInput["messages"]),
           );
           const messageId = `chain-${chain}-${randomUUID()}`;
+          // Messages queued while a link was running (thread was locked) are
+          // delivered here, at the boundary, before the next link starts. The
+          // queued message itself nudges the next link, so the synthetic
+          // "continue" text is skipped.
+          const queued = state.pendingUserTexts ?? [];
+          if (queued.length) {
+            state.pendingUserTexts = [];
+            await saveChatRun(this.service.db, this.owner, state);
+            for (const pending of queued) {
+              const queuedId = `queued-${randomUUID()}`;
+              const queuedEvents = [
+                { type: EventType.TEXT_MESSAGE_START, messageId: queuedId, role: "user" },
+                { type: "TEXT_MESSAGE_CONTENT", messageId: queuedId, delta: pending },
+                { type: "TEXT_MESSAGE_END", messageId: queuedId },
+              ] as BaseEvent[];
+              for (const event of queuedEvents) subscriber.next(event);
+              history.push({ id: queuedId, role: "user", content: pending } as never);
+              await store.append(this.owner, input.threadId, queuedEvents as never).catch(() => {});
+            }
+            if (cancelled) return;
+            runLink({ ...input, runId: randomUUID(), messages: history as never });
+            return;
+          }
           const text = verdict.nextUserText ?? "continue";
           const userEvents = [
             { type: EventType.TEXT_MESSAGE_START, messageId, role: "user" },

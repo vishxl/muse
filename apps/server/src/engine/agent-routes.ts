@@ -8,6 +8,7 @@ import { agentConfigured, type Config } from "../config.ts";
 import type { Store } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { NativeThreadStore } from "../threads.ts";
+import { readChatRun, saveChatRun } from "./chat-run-store.ts";
 import { ConversationAgent } from "./conversation.ts";
 import type { AgentService } from "./service.ts";
 
@@ -166,7 +167,10 @@ export function nativeAgentRoutes(o: {
       );
     const owner = c.get("owner");
     const input = runInputSchema.parse(await c.req.json());
-    if (activeRuns.has(input.threadId)) throw new AppError("Thread is locked", 409);
+    // A message arriving while a run is active is queued, not refused: it is
+    // persisted to the thread now and injected into the active chain at its
+    // next link boundary (delivered like steering input; DSH wake-on-message).
+    const locked = activeRuns.has(input.threadId);
     await threads.getOrCreate({ threadId: input.threadId, owner });
     // Persist the new user message as its TEXT_MESSAGE_START/CONTENT bracket pair
     // so replay (fold) reconstructs it like any assistant message.
@@ -211,6 +215,24 @@ export function nativeAgentRoutes(o: {
           { type: "TEXT_MESSAGE_END", messageId: latestUser.id },
         ] as AGUIEvent[])
         .catch(() => {});
+    if (locked && latestUser && typeof latestUser.content === "string") {
+      // Queue for the active chain: injected as a user message at the next
+      // link boundary, so mid-run messages reach the work instead of erroring.
+      const state = await readChatRun(o.db, owner, input.threadId);
+      if (state) {
+        state.pendingUserTexts = [...(state.pendingUserTexts ?? []), latestUser.content];
+        await saveChatRun(o.db, owner, state);
+      }
+      const runId = input.runId ?? randomUUID();
+      // Immediate no-op run: the client's queue settles; the active chain
+      // delivers the content.
+      return sse(
+        (async function* () {
+          yield { type: "RUN_STARTED", threadId: input.threadId, runId };
+          yield { type: "RUN_FINISHED", threadId: input.threadId, runId };
+        })(),
+      );
+    }
     const agent =
       o.config.agentBackend === "agui"
         ? new HttpAgent({
