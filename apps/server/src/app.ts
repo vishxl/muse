@@ -259,6 +259,15 @@ export async function createApp(
     await threads.setArchived(c.get("owner"), c.req.param("id"), false);
     return c.json({ ok: true });
   });
+  // Phase 2: the human finished (or skipped) a requested browser takeover; the
+  // captured page state flows back and the parked run resumes from that point.
+  app.post("/api/threads/:id/takeover/release", async (c) => {
+    const { reason } = z
+      .object({ reason: z.enum(["done", "skipped"] as const).default("done") })
+      .parse(await c.req.json().catch(() => ({})));
+    await agent.releaseChatTakeover(c.get("owner"), c.req.param("id"), reason);
+    return c.json({ ok: true });
+  });
   app.delete("/api/threads/:id", async (c) => {
     await threads.remove(c.get("owner"), c.req.param("id"));
     return c.json({ ok: true });

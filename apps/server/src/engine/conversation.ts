@@ -491,6 +491,21 @@ export class ConversationAgent extends AbstractAgent {
                     this.owner,
                     input.threadId,
                   );
+                  // Phase 2: park the run as a first-class waiting_takeover
+                  // state (the Rakazo run status, on the chat-run record). The
+                  // release endpoint — or the user's next message — resumes it.
+                  const state = await initChatRun(this.service.db, this.owner, input.threadId);
+                  state.status = "waiting_takeover";
+                  state.takeover = {
+                    requestedAt: new Date().toISOString(),
+                    sessionId: takeover.sessionId,
+                    reason,
+                  };
+                  if (this.leaseId)
+                    await saveChatRunFenced(this.service.db, this.owner, state, this.leaseId).catch(
+                      () => null,
+                    );
+                  else await saveChatRun(this.service.db, this.owner, state);
                   return {
                     handedOff: true,
                     sessionId: takeover.sessionId,
@@ -713,9 +728,26 @@ export class ConversationAgent extends AbstractAgent {
                   })}. ` +
                   "If the user asks to continue, verify the listed units against the workspace before " +
                   "doing anything: never redo completed units, and continue at the next pending one. " +
-                  "If the user starts a new unrelated task, call report_progress with a fresh manifest " +
+                  "If the user starts a new run of this thread, call report_progress with a fresh manifest " +
                   "for it and leave the old units behind."
                 : "";
+            // One-shot takeover resume note (Phase 2): the captured page state
+            // from the human's takeover session, injected once and cleared so
+            // chained links do not repeat it.
+            const takeoverResume = priorRun?.takeoverResume;
+            let takeoverNote = "";
+            if (takeoverResume) {
+              takeoverNote =
+                ` Human takeover finished (${takeoverResume.reason}). Page state at handoff: ` +
+                `${takeoverResume.pageText.slice(0, 2000)} — continue from this state; do not ` +
+                "repeat what the takeover already completed.";
+              const cleared = { ...priorRun, takeoverResume: null };
+              if (this.leaseId)
+                await saveChatRunFenced(this.service.db, this.owner, cleared, this.leaseId).catch(
+                  () => null,
+                );
+              else await saveChatRun(this.service.db, this.owner, cleared);
+            }
             const agent = tanstackAgent({
               model: this.config.model ?? "openai/unconfigured",
               // Desktop work takes one step per click or key, each checked on a screenshot.
@@ -740,6 +772,7 @@ export class ConversationAgent extends AbstractAgent {
                 computerInstructions(this.config.computerProvider) +
                 (this.config.webSearchEnabled ? searchInstructions : "") +
                 resumeBrief +
+                takeoverNote +
                 memoryBlock +
                 " Multi-unit or multi-step work: call report_progress when you start (declaring the unit " +
                 "manifest), after each unit finishes, and when everything is done with status completed. " +
@@ -935,6 +968,26 @@ export class ConversationAgent extends AbstractAgent {
             );
           };
           if (!(await save(state))) return leaseLostTerminal();
+          if (state.status === "waiting_takeover") {
+            // A requested takeover parks the run as a first-class state: no
+            // continuation, lease released, the record waits for the release
+            // endpoint or the user's next message to resume it.
+            if (this.leaseId)
+              await releaseChatRun(
+                this.service.db,
+                this.owner,
+                input.threadId,
+                this.leaseId,
+                "waiting_takeover",
+              ).catch(() => {});
+            subscriber.next({
+              type: EventType.RUN_FINISHED,
+              threadId: input.threadId,
+              runId: input.runId,
+            });
+            subscriber.complete();
+            return;
+          }
           const stoppedVerdict: ChainVerdict = {
             action: "stop",
             completionState: "stalled",

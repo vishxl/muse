@@ -36,6 +36,7 @@ import { backgroundFailure } from "../log.ts";
 import { SearchService } from "../search.ts";
 import { foldEvents, NativeThreadStore } from "../threads.ts";
 import type { WorkspaceService } from "../workspace.ts";
+import { CHAT_LEASE_MS, claimChatRun, readChatRun, saveChatRunFenced } from "./chat-run-store.ts";
 import { ChatWorker } from "./chat-worker.ts";
 import { ConversationAgent } from "./conversation.ts";
 import { analyzeSpending } from "./finance.ts";
@@ -96,6 +97,42 @@ export class AgentService {
     await this.worker.stop();
     while (this.refreshing) await new Promise((resolve) => setTimeout(resolve, 10));
   }
+  /**
+   * The human finished (or skipped) a requested browser takeover (Phase 2):
+   * capture the page state from the takeover session, stamp the one-shot
+   * resume note, claim the lease and hand the run back to the chain from that
+   * point (the Rakazo finalizeComputerControlRelease pattern).
+   */
+  async releaseChatTakeover(owner: string, threadId: string, reason: string): Promise<void> {
+    const state = await readChatRun(this.db, owner, threadId);
+    if (!state || state.status !== "waiting_takeover" || !state.takeover)
+      throw new AppError("No takeover is waiting on this thread", 409);
+    let pageText = "";
+    try {
+      pageText = (await this.browser.read(owner, state.takeover.sessionId)).text.slice(0, 4000);
+    } catch (error) {
+      pageText = `Page capture failed: ${error instanceof Error ? error.message : "unknown"}`;
+    }
+    const leaseId = randomUUID();
+    // A newer turn may already be running; then the wait is simply over.
+    const claimed = await claimChatRun(this.db, owner, threadId, leaseId, CHAT_LEASE_MS);
+    if (!claimed) return;
+    await saveChatRunFenced(
+      this.db,
+      owner,
+      {
+        ...claimed,
+        status: "running",
+        takeoverResume: { reason, pageText },
+        takeover: null,
+      },
+      leaseId,
+    );
+    void this.resumeChat(owner, threadId, leaseId).catch((error) =>
+      backgroundFailure("chat takeover resume", error),
+    );
+  }
+
   /**
    * Resume an interrupted chat chain as a background job (Phase 1): replay the
    * thread transcript, nudge with the same synthetic "continue" the chain's own

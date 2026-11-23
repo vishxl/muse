@@ -19,9 +19,15 @@ export type ChatRunState = {
   manifest?: { goal?: string; units: ChatUnit[] };
   /** Latest report_progress status; advisory evidence for the checker. */
   reported?: "running" | "waiting" | "completed";
-  status: "running" | "completed" | "stalled" | "waiting";
+  status: "running" | "completed" | "stalled" | "waiting" | "waiting_takeover";
   /** User messages that arrived while a run was active, injected at the next link boundary. */
   pendingUserTexts?: string[];
+  /** A requested human takeover parks the run here until the release lands.
+   * Cleared with an explicit null: a jsonb merge cannot delete a key whose
+   * value is undefined (JSON.stringify strips it before the `||` merge). */
+  takeover?: { requestedAt: string; sessionId: string; reason: string } | null;
+  /** One-shot note (captured page state) injected on the takeover resume. */
+  takeoverResume?: { reason: string; pageText: string } | null;
   /**
    * Execution lease (Rakazo run-row pattern): whichever caller — an HTTP run or
    * the background chat worker resuming an interrupted chain — holds a live
