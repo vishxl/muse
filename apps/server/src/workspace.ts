@@ -50,11 +50,11 @@ export class WorkspaceService {
   }
   async connected(owner: string) {
     if (this.config.mode === "sample")
-      return (await this.db.get<{ enabled: boolean }>(owner, "settings", "google"))?.enabled !== false;
+      return (
+        (await this.db.get<{ enabled: boolean }>(owner, "settings", "google"))?.enabled !== false
+      );
     // Native Google or a managed connector both count as connected.
-    return (
-      Boolean(await this.googleAuth.tokens(owner)) || (await this.composioActive(owner))
-    );
+    return Boolean(await this.googleAuth.tokens(owner)) || (await this.composioActive(owner));
   }
   async calendars(owner: string) {
     const connection = await this.connection(owner);

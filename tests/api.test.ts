@@ -143,6 +143,26 @@ test("file operations recover a published PDF when metadata persistence fails", 
   assert.equal((await restarted.list(owner)).length, 1);
 });
 
+test("plain text files import without PDF inspection and serve their real type", async () => {
+  const owner = "local-user";
+  const imported = await agent.files.import(
+    owner,
+    "notes.md",
+    new TextEncoder().encode("# Hello"),
+    "test",
+  );
+  assert.equal(imported.mimeType, "text/markdown");
+  assert.equal(imported.pageCount, 0);
+  const content = await app.request(`/api/files/${imported.id}/content`, { headers: headers() });
+  assert.equal(content.status, 200);
+  assert.equal(content.headers.get("content-type"), "text/markdown");
+  assert.equal(await content.text(), "# Hello");
+  await assert.rejects(
+    agent.files.import(owner, "photo.png", new Uint8Array([1, 2, 3]), "test"),
+    /Only PDF, TXT, MD and CSV/,
+  );
+});
+
 test("file operation identity isolates owners, inputs and independent requests", async () => {
   const owner = "file-identities";
   const bytes = await createSamplePdf();

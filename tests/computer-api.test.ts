@@ -76,3 +76,40 @@ test("computer REST endpoints require session ownership and return persisted rec
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("computer file import accepts text files, not just PDFs", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "openmuse-computer-import-"));
+  const db = await createStore();
+  const f = fixture({
+    owner: "local-user",
+    command: async () => ok(JSON.stringify({ path: "/workspace/notes.txt" })),
+  });
+  const server = await createApp(db, { ...config, dataDir: directory }, { docker: f.runner });
+  try {
+    const session = await server.auth.session();
+    const headers = {
+      Authorization: `Bearer ${session.token}`,
+      "Content-Type": "application/json",
+    };
+    const file = await server.agent.files.import(
+      "local-user",
+      "notes.txt",
+      new TextEncoder().encode("# Hello"),
+      "test",
+    );
+    const response = await server.app.request("/api/computer/files/import", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ path: "/workspace/notes.txt", fileId: file.id }),
+    });
+    assert.equal(response.status, 200);
+    assert.ok(
+      f.calls.some(
+        (call) => call.input?.includes('"operation":"write"') && call.input.includes("# Hello"),
+      ),
+    );
+  } finally {
+    await db.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

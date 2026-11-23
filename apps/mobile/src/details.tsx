@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Image, Linking, Platform, Text, View } from "react-native";
+import { ActivityIndicator, Image, Linking, Platform, ScrollView, Text, View } from "react-native";
 import {
   type ActionProposal,
   type Artifact,
@@ -741,6 +741,41 @@ function ReviewLine({ label, value }: { label: string; value: string }) {
     </View>
   );
 }
+function TextPreview({ url, token }: { url: string; token: string }) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not load this file.");
+        const body = await response.text();
+        if (active) setText(body);
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [url, token]);
+  if (error) return <ErrorNotice error={error} />;
+  return (
+    <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 12, maxHeight: 420 }}>
+      <ScrollView>
+        <Text
+          style={{
+            fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }),
+            fontSize: 13,
+            padding: 14,
+          }}
+        >
+          {text}
+        </Text>
+      </ScrollView>
+    </View>
+  );
+}
 function FileDetail({ file: f }: { file: Artifact }) {
   const { api, refresh, open, close } = useWorkspace();
   const [values, setValues] = useState<Record<string, string | boolean>>(() =>
@@ -776,12 +811,13 @@ function FileDetail({ file: f }: { file: Artifact }) {
         await Linking.openURL(url);
         return;
       }
-      const target = `${FileSystem.cacheDirectory}${f.id}.pdf`;
+      const ext = f.name.split(".").at(-1)?.toLowerCase() || "pdf";
+      const target = `${FileSystem.cacheDirectory}${f.id}.${ext}`;
       await FileSystem.downloadAsync(url, target, {
         headers: { Authorization: `Bearer ${api.token}` },
       });
       if (await Sharing.isAvailableAsync())
-        await Sharing.shareAsync(target, { mimeType: "application/pdf", UTI: "com.adobe.pdf" });
+        await Sharing.shareAsync(target, { mimeType: f.mimeType || "application/octet-stream" });
       else throw new Error("Sharing is not available on this device.");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -790,11 +826,15 @@ function FileDetail({ file: f }: { file: Artifact }) {
   return (
     <Sheet
       title={f.name}
-      subtitle={`${f.pageCount} pages · ${Math.max(1, Math.round(f.size / 1024))} KB · ${f.source}`}
+      subtitle={`${f.mimeType === "application/pdf" ? `${f.pageCount} pages · ` : ""}${Math.max(1, Math.round(f.size / 1024))} KB · ${f.source}`}
       onClose={close}
       wide
     >
-      <PdfReader url={url} token={api.token} pageCount={f.pageCount} />
+      {f.mimeType === "application/pdf" ? (
+        <PdfReader url={url} token={api.token} pageCount={f.pageCount} />
+      ) : (
+        <TextPreview url={url} token={api.token} />
+      )}
       <View style={[s.row, { gap: 10, marginVertical: 18, flexWrap: "wrap" }]}>
         <Button icon={Download} onPress={() => void share()}>
           {Platform.OS === "web" ? "Open / download" : "Save or share"}

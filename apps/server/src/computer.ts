@@ -784,6 +784,12 @@ export class ComputerService {
       Buffer.from(bytes).toString("base64"),
     );
   }
+  // ponytail: text files over 256 KB hit write()'s cap; chunked writes if that bites.
+  async importFile(owner: string, path: string, file: { mimeType: string }, bytes: Uint8Array) {
+    return file.mimeType === "application/pdf"
+      ? this.writePdf(owner, path, bytes)
+      : this.write(owner, path, Buffer.from(bytes).toString("utf8"));
+  }
   async pdfBytes(owner: string, path: string) {
     const result = await this.file<{ path: string; base64: string }>(owner, "read_pdf", path);
     return { name: posix.basename(path), bytes: Buffer.from(result.base64, "base64") };

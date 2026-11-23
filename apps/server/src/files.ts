@@ -10,6 +10,17 @@ import { AppError } from "./errors.ts";
 
 const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+const MIME_BY_EXT: Record<string, string> = {
+  pdf: "application/pdf",
+  txt: "text/plain",
+  md: "text/markdown",
+  csv: "text/csv",
+};
+
+function extOf(name: string): string {
+  return name.includes(".") ? (name.split(".").at(-1) ?? "").toLowerCase() : "pdf";
+}
+
 export function sanitizeFileName(name: string): string {
   const base = name.split(/[\\/]/).at(-1) ?? "document.pdf";
   // Slice code points, not UTF-16 units, so a surrogate pair is never split in half.
@@ -58,12 +69,16 @@ export class Files {
       const existing = await this.db.get<Artifact>(owner, "files", id);
       if (existing) return this.signed(owner, existing);
     }
-    if (bytes.length > 10 * 1024 * 1024) throw new AppError("PDFs must be 10 MB or smaller", 413);
-    let metadata = await inspectPdf(bytes);
-    if (metadata.pageCount > 500) throw new AppError("PDFs must have 500 pages or fewer", 422);
+    const ext = extOf(name);
+    const mimeType = MIME_BY_EXT[ext];
+    if (!mimeType) throw new AppError("Only PDF, TXT, MD and CSV files can be imported", 415);
+    if (bytes.length > 10 * 1024 * 1024) throw new AppError("Files must be 10 MB or smaller", 413);
+    let metadata = ext === "pdf" ? await inspectPdf(bytes) : null;
+    if (metadata && metadata.pageCount > 500)
+      throw new AppError("PDFs must have 500 pages or fewer", 422);
     const directory = join(this.config.dataDir, "files");
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    const path = this.pathFor(id);
+    const path = this.pathFor(id, ext);
     if (operationKey === undefined) {
       await writeFile(path, bytes, { mode: 0o600, flag: "wx" });
     } else {
@@ -75,7 +90,7 @@ export class Files {
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
           bytes = await readFile(path);
-          metadata = await inspectPdf(bytes);
+          metadata = ext === "pdf" ? await inspectPdf(bytes) : null;
         }
       } finally {
         await rm(temporary, { force: true });
@@ -85,10 +100,10 @@ export class Files {
     const artifact: Artifact = {
       id,
       name: safeName,
-      mimeType: "application/pdf",
+      mimeType,
       size: bytes.length,
-      pageCount: metadata.pageCount,
-      fields: metadata.fields,
+      pageCount: metadata?.pageCount ?? 0,
+      ...(metadata ? { fields: metadata.fields } : {}),
       url: "",
       createdAt: new Date().toISOString(),
       source,
@@ -113,16 +128,16 @@ export class Files {
     if (!file) throw new AppError("File not found", 404);
     return file;
   }
-  private pathFor(id: string): string {
+  private pathFor(id: string, ext: string): string {
     assertFileId(id);
     const directory = resolve(this.config.dataDir, "files");
-    const resolved = resolve(directory, `${id}.pdf`);
+    const resolved = resolve(directory, `${id}.${ext}`);
     if (!resolved.startsWith(`${directory}${sep}`)) throw new AppError("File not found", 404);
     return resolved;
   }
   async bytes(owner: string, id: string) {
-    await this.get(owner, id);
-    return readFile(this.pathFor(id));
+    const file = await this.get(owner, id);
+    return readFile(this.pathFor(file.id, extOf(file.name)));
   }
   async fill(
     owner: string,

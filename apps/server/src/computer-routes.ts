@@ -58,8 +58,14 @@ export function computerRoutes(computer: ComputerService, files: Files) {
     const { path, fileId } = computerPathSchema
       .extend({ fileId: z.string().min(1) })
       .parse(await c.req.json());
+    const owner = c.get("owner");
     return c.json(
-      await computer.writePdf(c.get("owner"), path, await files.bytes(c.get("owner"), fileId)),
+      await computer.importFile(
+        owner,
+        path,
+        await files.get(owner, fileId),
+        await files.bytes(owner, fileId),
+      ),
     );
   });
   app.post("/files/export", async (c) => {
