@@ -604,6 +604,26 @@ export class ConversationAgent extends AbstractAgent {
         execute: async () => this.service.listRoutines(this.owner),
       }),
       defineTool({
+        name: "create_watch",
+        description:
+          "Create a proactive watch over a source (mail or computer files) with explicit user criteria. Nothing runs on a schedule: when a source event matches the criteria, observe mode (the default) notifies what the watch would do and spawns nothing; auto mode spawns the task described by the prompt. Only set auto when the user explicitly asked for work to start by itself.",
+        parameters: z.object({
+          title: z.string().min(1).max(160),
+          source: z.enum(["mail", "computer-files"]),
+          from: z.string().max(200).optional(),
+          keywords: z.array(z.string().min(1).max(120)).max(20).optional(),
+          prompt: z.string().min(1).max(12000),
+          mode: z.enum(["observe", "auto"]).optional(),
+        }),
+        execute: async (args) => this.service.createWatch(this.owner, args),
+      }),
+      defineTool({
+        name: "list_watches",
+        description: "Read the user's proactive watches with their criteria and mode.",
+        parameters: z.object({}),
+        execute: async () => this.service.listWatches(this.owner),
+      }),
+      defineTool({
         name: "watch_page",
         description:
           "Schedule a public-page condition check requested by the user. The worker records observations and notifies on meaningful changes. Price checks detect explicit USD or dollar prices; no booking is performed.",

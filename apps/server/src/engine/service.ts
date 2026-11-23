@@ -48,6 +48,13 @@ import {
   pageLines,
   withoutRelativeTimes,
 } from "./page-diff.ts";
+import {
+  recordEval,
+  type SourceEvent,
+  sourceEvents,
+  unevaluatedEvents,
+  type Watch,
+} from "./watch.ts";
 import { LostLeaseError, type TaskContext, TaskWorker } from "./worker.ts";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -175,6 +182,50 @@ export class AgentService {
         await this.publishOutcome(owner, value);
       for (const { owner, value } of await this.db.scan<Monitor>("monitors"))
         await this.activateMonitor(owner, value);
+      // Observe-mode pipeline (Phase 3): collect the source events that
+      // arrived, then evaluate every active watch against them. observe (the
+      // default) only notifies; auto spawns the watch's task. Nothing here
+      // runs on a bare schedule — a watch acts only on matched events.
+      const eventBatches = new Map<string, Promise<SourceEvent[]>>();
+      const eventsFor = (owner: string) => {
+        if (!eventBatches.has(owner))
+          eventBatches.set(owner, sourceEvents(this.db, owner, this.computer));
+        return eventBatches.get(owner) as Promise<SourceEvent[]>;
+      };
+      for (const { owner, value } of await this.db.scan<Watch>("watches")) {
+        if (value.status !== "active") continue;
+        try {
+          const events = await eventsFor(owner);
+          const fresh = await unevaluatedEvents(this.db, owner, value, events);
+          for (const event of fresh) {
+            await recordEval(this.db, owner, value, event);
+            if (value.mode === "auto") {
+              await this.createTask(
+                owner,
+                {
+                  kind: "agent",
+                  title: value.title,
+                  prompt:
+                    `${value.prompt}\n\nTriggering event (${event.source}): ` +
+                    `${event.summary} — ${event.detail.slice(0, 500)}`,
+                },
+                `watch:${value.id}:${event.id}`,
+                true,
+              );
+            } else {
+              await this.notify(
+                owner,
+                `Watch would act: ${value.title}`,
+                `${event.summary} — ${event.detail.slice(0, 300)}`,
+                undefined,
+                `watch:${value.id}:${event.id}`,
+              );
+            }
+          }
+        } catch (error) {
+          backgroundFailure("watch evaluation", error);
+        }
+      }
       for (const { owner, value } of await this.db.scan<Idea>("ideas"))
         if (
           value.status === "accepted" &&
@@ -495,6 +546,51 @@ export class AgentService {
   async setMilestoneDone(owner: string, goalId: string, milestoneId: string, done: boolean) {
     const saved = await this.db.setMilestoneDone<Goal>(owner, goalId, milestoneId, done);
     if (!saved) throw new AppError("Goal or milestone not found", 404);
+    return saved;
+  }
+  /** A watch fires only when a source event matches its criteria (Phase 3):
+   * observe (default) notifies what it would do; auto spawns the task. */
+  async createWatch(owner: string, raw: unknown) {
+    const input = z
+      .object({
+        title: z.string().trim().min(1).max(160),
+        source: z.enum(["mail", "computer-files"]),
+        from: z.string().trim().max(200).optional(),
+        keywords: z.array(z.string().trim().min(1).max(120)).max(20).optional(),
+        prompt: z.string().trim().min(1).max(12000),
+        mode: z.enum(["observe", "auto"]).default("observe"),
+      })
+      .parse(raw);
+    if (!input.from && !input.keywords?.length)
+      throw new AppError("Give the watch at least one sender or keyword", 422);
+    const watch: Watch = {
+      id: randomUUID(),
+      title: input.title,
+      source: input.source,
+      ...(input.from ? { from: input.from } : {}),
+      ...(input.keywords?.length ? { keywords: input.keywords } : {}),
+      prompt: input.prompt,
+      mode: input.mode,
+      status: "active",
+      createdAt: date(),
+    };
+    await this.db.insertIfAbsent(owner, "watches", watch);
+    return watch;
+  }
+  async listWatches(owner: string) {
+    return this.db.list<Watch>(owner, "watches");
+  }
+  async controlWatch(owner: string, id: string, action: "pause" | "resume") {
+    const watch = await this.db.get<Watch>(owner, "watches", id);
+    if (!watch) throw new AppError("Watch not found", 404);
+    const saved = await this.db.compareAndSwap<Watch>(
+      owner,
+      "watches",
+      id,
+      { status: watch.status },
+      { status: action === "pause" ? "paused" : "active" },
+    );
+    if (!saved) throw new AppError("The watch was changed concurrently; retry", 409);
     return saved;
   }
   /** A routine runs one delegated task on a schedule, forever, until paused. */

@@ -46,6 +46,7 @@ export const READ_ONLY_TOOLS = new Set([
   "browse_web",
   "agent_status",
   "list_routines",
+  "list_watches",
   "list_computer_files",
   "read_computer_file",
   "computer_status",
