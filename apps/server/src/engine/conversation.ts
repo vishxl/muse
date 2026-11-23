@@ -21,8 +21,17 @@ import { assembleMemoryBlock, commitMemory, readActiveMemory, removeMemory } fro
 import { defineTool } from "../seams.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
 import { foldEvents, NativeThreadStore } from "../threads.ts";
-import { initChatRun, readChatRun, saveChatRun } from "./chat-run-store.ts";
-import { evaluateChain, READ_ONLY_TOOLS } from "./continuation.ts";
+import {
+  CHAT_RENEW_MS,
+  type ChatRunState,
+  initChatRun,
+  readChatRun,
+  releaseChatRun,
+  renewChatRun,
+  saveChatRun,
+  saveChatRunFenced,
+} from "./chat-run-store.ts";
+import { type ChainVerdict, evaluateChain, READ_ONLY_TOOLS } from "./continuation.ts";
 import type { AgentService } from "./service.ts";
 import { tanstackAgent } from "./tanstack-agent.ts";
 
@@ -32,16 +41,38 @@ function clipCalendarText(text: string, limit: number) {
 }
 
 export class ConversationAgent extends AbstractAgent {
+  /** The TanStack agent of the current link; aborted by abortRun(). */
+  private activeAgent?: ReturnType<typeof tanstackAgent>;
+  /** Set by abortRun() (POST /stop): park the chain durably at the next settle. */
+  private stopped = false;
   constructor(
     private readonly config: Config,
     private readonly service: AgentService,
     private readonly owner: string,
     private readonly jevAdapter: JevAdapter | undefined = createJevAdapter(config),
+    /**
+     * The chat-run execution lease this run holds (claimed by the HTTP route or
+     * the background chat worker). With a lease, every durable write is fenced
+     * on it and the lease is renewed while the chain lives; without one (direct
+     * construction, as in tests) writes stay unfenced last-write-wins.
+     */
+    private readonly leaseId?: string,
   ) {
     super({ agentId: "default" });
   }
   clone(): ConversationAgent {
-    return new ConversationAgent(this.config, this.service, this.owner, this.jevAdapter);
+    return new ConversationAgent(
+      this.config,
+      this.service,
+      this.owner,
+      this.jevAdapter,
+      this.leaseId,
+    );
+  }
+  /** Stop the current model loop and park the chain at the next link settle. */
+  abortRun(): void {
+    this.stopped = true;
+    this.activeAgent?.abortRun();
   }
   run(input: RunAgentInput): Observable<BaseEvent> {
     return this.runInternal(input, false);
@@ -715,16 +746,20 @@ export class ConversationAgent extends AbstractAgent {
                 'When the user says "continue" or asks you to establish completion state, keep working ' +
                 "the declared units — do not restate the plan without doing the work.",
             });
-            const link = new Observable<BaseEvent>((subscriber) => {
-              const subscription = agent
-                .run({ ...input, tools: input.tools.filter((t) => t.name === "open_workspace") })
-                .subscribe(subscriber);
-              return () => {
-                browserAbort.abort();
-                agent.abortRun();
-                subscription.unsubscribe();
-              };
-            });
+            this.activeAgent = agent;
+            const link = this.persistLink(
+              input.threadId,
+              new Observable<BaseEvent>((subscriber) => {
+                const subscription = agent
+                  .run({ ...input, tools: input.tools.filter((t) => t.name === "open_workspace") })
+                  .subscribe(subscriber);
+                return () => {
+                  browserAbort.abort();
+                  agent.abortRun();
+                  subscription.unsubscribe();
+                };
+              }),
+            );
             current = this.chainContinuation(input, link, choiceContinuation).subscribe(subscriber);
           } catch (error) {
             subscriber.next({
@@ -743,6 +778,45 @@ export class ConversationAgent extends AbstractAgent {
       input,
       !choiceContinuation,
     );
+  }
+
+  /**
+   * Persist one raw link's events to the thread log when the link completes, so
+   * a chain that outlives its SSE response — or the process — still leaves a
+   * replayable transcript. Previously the HTTP route persisted only what it had
+   * drained by the time the response ended, losing everything the model said
+   * after a disconnect. Each link flushes exactly once, so nested chains never
+   * double-append. A crash mid-link loses only that link's unflushed events;
+   * the resume brief and manifest carry the durable state.
+   */
+  private persistLink(threadId: string, source: Observable<BaseEvent>): Observable<BaseEvent> {
+    const store = new NativeThreadStore(this.service.db);
+    return new Observable((subscriber) => {
+      const buffer: BaseEvent[] = [];
+      const flush = () => {
+        if (!buffer.length) return;
+        const batch = buffer.splice(0);
+        void store.append(this.owner, threadId, batch as never).catch(() => {});
+      };
+      const subscription = source.subscribe({
+        next: (event) => {
+          buffer.push(event);
+          subscriber.next(event);
+        },
+        error: (error) => {
+          flush();
+          subscriber.error(error);
+        },
+        complete: () => {
+          flush();
+          subscriber.complete();
+        },
+      });
+      return () => {
+        flush();
+        subscription.unsubscribe();
+      };
+    });
   }
 
   /**
@@ -777,18 +851,42 @@ export class ConversationAgent extends AbstractAgent {
       let sawToolWork = false;
       let sawMutatingWork = false;
       let chain = 0;
+      let leaseLost = false;
+      let lastRenew = 0;
       const history: RunAgentInput["messages"] = [...input.messages];
+      // A lost lease (a background resume took the run over) ends this chain
+      // without a terminal event: the resumer now owns the run and its events.
+      const leaseLostTerminal = () => {
+        leaseLost = true;
+        current?.unsubscribe();
+        subscriber.complete();
+      };
       const runLink = (linkInput: RunAgentInput) => {
         chain += 1;
         const upstream = chain === 1 ? source : this.runInternal(linkInput, choiceContinuation);
         const linkEvents: BaseEvent[] = [];
         current = upstream.subscribe({
           next: (event) => {
-            if (cancelled) return;
+            if (cancelled || leaseLost) return;
             if (event.type === EventType.TOOL_CALL_START) {
               sawToolWork = true;
               const toolName = (event as { toolCallName?: string }).toolCallName ?? "";
               if (!READ_ONLY_TOOLS.has(toolName)) sawMutatingWork = true;
+            }
+            // Keep the execution lease alive during long links (a background
+            // resume must never double-run a live chain). Throttled; a failed
+            // renewal means a background resume claimed the run — stop quietly
+            // and let it own the run from here.
+            if (this.leaseId && Date.now() - lastRenew > CHAT_RENEW_MS) {
+              lastRenew = Date.now();
+              void renewChatRun(this.service.db, this.owner, input.threadId, this.leaseId).then(
+                (renewed) => {
+                  if (renewed || cancelled || leaseLost) return;
+                  leaseLost = true;
+                  current?.unsubscribe();
+                  subscriber.complete();
+                },
+              );
             }
             if (event.type === EventType.RUN_STARTED) {
               // Only the outermost link announces the run to the client.
@@ -818,31 +916,61 @@ export class ConversationAgent extends AbstractAgent {
         });
       };
       const settleLink = async (linkEvents: BaseEvent[]) => {
-        if (cancelled) return;
+        if (cancelled || leaseLost) return;
         try {
           const state = await initChatRun(this.service.db, this.owner, input.threadId);
           state.chainCount = chain;
           if (sawToolWork) state.sawToolWork = true;
-          await saveChatRun(this.service.db, this.owner, state);
-          const verdict = evaluateChain({
-            chainCount: chain,
-            maxChain,
-            sawToolWork,
-            sawMutatingWork,
-            manifest: state.manifest ?? null,
-            reported: state.reported ?? null,
-          });
+          // Every chain-owned durable write is fenced on the execution lease:
+          // a null return means a background resume claimed the run, and this
+          // chain must stop emitting without a terminal event (the resumer
+          // owns the run now).
+          const save = async (value: ChatRunState) => {
+            if (!this.leaseId) {
+              await saveChatRun(this.service.db, this.owner, value);
+              return true;
+            }
+            return Boolean(
+              await saveChatRunFenced(this.service.db, this.owner, value, this.leaseId),
+            );
+          };
+          if (!(await save(state))) return leaseLostTerminal();
+          const stoppedVerdict: ChainVerdict = {
+            action: "stop",
+            completionState: "stalled",
+            reason: "stopped by the user",
+          };
+          const verdict = this.stopped
+            ? stoppedVerdict
+            : evaluateChain({
+                chainCount: chain,
+                maxChain,
+                sawToolWork,
+                sawMutatingWork,
+                manifest: state.manifest ?? null,
+                reported: state.reported ?? null,
+              });
           state.status =
             verdict.action === "continue" || verdict.completionState === "pending"
               ? "running"
               : verdict.completionState;
-          await saveChatRun(this.service.db, this.owner, state);
+          if (!(await save(state))) return leaseLostTerminal();
           if (verdict.action === "stop") {
             // Deliver nothing post-hoc: queued messages are already in the
             // thread log, so the next real turn answers them.
             if (state.pendingUserTexts?.length) {
               state.pendingUserTexts = [];
-              await saveChatRun(this.service.db, this.owner, state);
+              if (!(await save(state))) return leaseLostTerminal();
+            }
+            if (this.leaseId) {
+              // Settled: release the lease so the next turn can claim fresh.
+              await releaseChatRun(
+                this.service.db,
+                this.owner,
+                input.threadId,
+                this.leaseId,
+                state.status,
+              ).catch(() => {});
             }
             if (verdict.completionState === "stalled" && verdict.nextUserText)
               subscriber.next({
@@ -851,6 +979,24 @@ export class ConversationAgent extends AbstractAgent {
                 role: "assistant",
                 delta: verdict.nextUserText,
               });
+            subscriber.next({
+              type: EventType.RUN_FINISHED,
+              threadId: input.threadId,
+              runId: input.runId,
+            });
+            subscriber.complete();
+            return;
+          }
+          if (this.stopped) {
+            // Abort arrived while settling: park durably, never start a link.
+            if (this.leaseId)
+              await releaseChatRun(
+                this.service.db,
+                this.owner,
+                input.threadId,
+                this.leaseId,
+                "stalled",
+              ).catch(() => {});
             subscriber.next({
               type: EventType.RUN_FINISHED,
               threadId: input.threadId,
@@ -873,7 +1019,7 @@ export class ConversationAgent extends AbstractAgent {
           const queued = state.pendingUserTexts ?? [];
           if (queued.length) {
             state.pendingUserTexts = [];
-            await saveChatRun(this.service.db, this.owner, state);
+            if (!(await save(state))) return leaseLostTerminal();
             for (const pending of queued) {
               const queuedId = `queued-${randomUUID()}`;
               const queuedEvents = [

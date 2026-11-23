@@ -34,7 +34,10 @@ import { AppError } from "../errors.ts";
 import type { Files } from "../files.ts";
 import { backgroundFailure } from "../log.ts";
 import { SearchService } from "../search.ts";
+import { foldEvents, NativeThreadStore } from "../threads.ts";
 import type { WorkspaceService } from "../workspace.ts";
+import { ChatWorker } from "./chat-worker.ts";
+import { ConversationAgent } from "./conversation.ts";
 import { analyzeSpending } from "./finance.ts";
 import { executeModelTask, taskAnswers } from "./model.ts";
 import {
@@ -55,6 +58,7 @@ const terminal = new Set(["succeeded", "failed", "cancelled"]);
 const parked = new Set(["needs_attention", "waiting_input"]);
 export class AgentService {
   readonly worker: TaskWorker;
+  readonly chatWorker: ChatWorker;
   readonly search: SearchService;
   private maintenance?: ReturnType<typeof setInterval>;
   private refreshing = false;
@@ -72,9 +76,13 @@ export class AgentService {
       settled: (owner, task) => this.publishOutcome(owner, task),
       maxParallel: config.agentMaxParallel ?? 3,
     });
+    this.chatWorker = new ChatWorker(db, config, (owner, threadId, leaseId) =>
+      this.resumeChat(owner, threadId, leaseId),
+    );
   }
   start() {
     this.worker.start();
+    if (this.config.chatWorkerEnabled !== false) this.chatWorker.start();
     // Maintenance is independent of the HTTP response and reconciles durable records.
     void this.maintain().catch((error) => backgroundFailure("initial maintenance", error));
     this.maintenance = setInterval(() => {
@@ -84,8 +92,42 @@ export class AgentService {
   async stop() {
     if (this.maintenance) clearInterval(this.maintenance);
     this.maintenance = undefined;
+    this.chatWorker.stop();
     await this.worker.stop();
     while (this.refreshing) await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  /**
+   * Resume an interrupted chat chain as a background job (Phase 1): replay the
+   * thread transcript, nudge with the same synthetic "continue" the chain's own
+   * links use, and re-enter the TanStack loop server-side. The agent persists
+   * each link's events itself, so no SSE response is needed.
+   */
+  private async resumeChat(owner: string, threadId: string, leaseId: string): Promise<void> {
+    const threads = new NativeThreadStore(this.db);
+    const history = foldEvents(await threads.log(owner, threadId));
+    const id = `resume-${randomUUID()}`;
+    await threads
+      .append(owner, threadId, [
+        { type: EventType.TEXT_MESSAGE_START, messageId: id, role: "user" },
+        { type: EventType.TEXT_MESSAGE_CONTENT, messageId: id, delta: "continue" },
+        { type: EventType.TEXT_MESSAGE_END, messageId: id },
+      ] as never)
+      .catch(() => {});
+    history.push({ id, role: "user", content: "continue" });
+    const agent = new ConversationAgent(this.config, this, owner, undefined, leaseId);
+    await new Promise<void>((resolve) => {
+      agent
+        .run({
+          threadId,
+          runId: randomUUID(),
+          messages: history as never,
+          state: {},
+          context: [],
+          tools: [],
+          forwardedProps: {},
+        })
+        .subscribe({ error: () => resolve(), complete: () => resolve() });
+    });
   }
   private async maintain() {
     if (this.refreshing) return;

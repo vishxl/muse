@@ -46,6 +46,9 @@ export interface Config {
   workerUrl?: string;
   workerToken?: string;
   taskWorkerEnabled?: boolean;
+  /** Resume chat chains that outlived their SSE response or the process as
+   * background jobs (Phase 1); disable to keep the legacy in-request behavior. */
+  chatWorkerEnabled?: boolean;
   /** Concurrent tasks one worker executes; also bounds parallel sub-agents. */
   agentMaxParallel?: number;
   /** Park a model run after this long with no model token, tool call or result. */
@@ -173,6 +176,7 @@ export function readConfig(): Config {
     workerUrl: browserWorkerUrl(process.env.BROWSER_WORKER_URL),
     workerToken: process.env.WORKER_TOKEN,
     taskWorkerEnabled: process.env.TASK_WORKER_ENABLED !== "false",
+    chatWorkerEnabled: process.env.CHAT_WORKER_ENABLED !== "false",
     // ponytail: one number bounds both the worker pool and parallel sub-agents;
     // split them only if sub-agents ever need a separate budget.
     agentMaxParallel: Math.max(1, Math.min(10, Number(process.env.AGENT_MAX_PARALLEL ?? 3) || 3)),
