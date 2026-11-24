@@ -10,6 +10,7 @@ import { assembleMemoryBlock, readActiveMemory } from "../memory.ts";
 import { defineTool } from "../seams.ts";
 import { searchDescription, searchInputSchema, searchInstructions } from "../search.ts";
 import { markDelivered, markRead, pendingInputs } from "./inputs.ts";
+import { countsAgainstMandate, grantMandate, mandateVerdict, type TaskMandate } from "./mandate.ts";
 import { type RecoveryState, withRecovery } from "./recovery.ts";
 import type { AgentService } from "./service.ts";
 import { tanstackAgent } from "./tanstack-agent.ts";
@@ -42,6 +43,16 @@ export async function executeModelTask(
         "A model is required for this open-ended task. Configure MODEL and its provider key on the server, then reply ‘continue’. The document, monitor and finance workflows can run without a model.",
     };
   let task = initial;
+  // Phase 4: every long-lived task carries a mandate — scope, action budget,
+  // deadline, renewal rule — revalidated by the executor before mutating work.
+  // A default mandate is granted at first run from the task's own prompt.
+  if (!task.state.mandate) {
+    const mandate = grantMandate(task.prompt, {
+      budgetActions: config.taskMandateActions ?? 200,
+      durationMs: (config.taskMandateDays ?? 7) * 86_400_000,
+    });
+    task = await ctx.checkpoint({ state: { ...task.state, mandate } });
+  }
   // Sub-agents run isolated and read-only: research and report, all writes stay with the parent.
   const child = typeof task.state.parentId === "string";
   // Resume brief (benchmark R2): a task re-claimed after lease loss or a server
@@ -97,13 +108,38 @@ export async function executeModelTask(
               reason: "The task is waiting or finished; do not perform more actions.",
             };
           await ctx.guard();
+          // Phase 4: revalidate the mandate before any state-mutating action
+          // (the DSH revalidate gate). Exhausted or expired → park the task;
+          // the model gets a structured error and never executes the action.
+          if (countsAgainstMandate(name)) {
+            const mandate = task.state.mandate as TaskMandate | undefined;
+            if (mandate) {
+              const verdict = mandateVerdict(mandate);
+              if (!verdict.ok) {
+                await ctx.event("error", "Mandate revalidation failed", verdict.reason);
+                outcome = {
+                  status: "needs_attention",
+                  error: `Task mandate ${verdict.reason}.`,
+                  attention: {
+                    reason: "mandate",
+                    summary: `Mandate ${verdict.reason}. A retry re-grants the allowance.`,
+                  },
+                };
+                return {
+                  error: `Mandate revalidation failed: ${verdict.reason}. The task is parked pending renewal; do not attempt further actions.`,
+                  unrecoverable: true,
+                  hint: "Stop working on the task.",
+                };
+              }
+            }
+          }
           await ctx.event("step", description);
           // Recovery layer: retries transient failures, remediates resource
           // conflicts, and hands agent-fixable ones back as structured errors.
           // Argument parsing sits inside the layer: a schema violation is
           // agent-fixable, not a crash.
           try {
-            return await withRecovery(() => execute(parameters.parse(args)), {
+            const result = await withRecovery(() => execute(parameters.parse(args)), {
               tool: name,
               args,
               error: undefined,
@@ -116,6 +152,20 @@ export async function executeModelTask(
               },
               onEvent: (title, detail) => ctx.event("step", title, detail).catch(() => {}),
             });
+            // Count the mutating action durably, under the lease fence — but
+            // only the mandate delta against the latest durable state: the
+            // in-memory operations cache may hold entries whose own checkpoint
+            // just failed under lease loss, and must not leak into it.
+            if (countsAgainstMandate(name) && task.state.mandate) {
+              const mandate = task.state.mandate as TaskMandate;
+              task = await ctx.checkpoint({
+                state: {
+                  ...task.state,
+                  mandate: { ...mandate, actionsUsed: mandate.actionsUsed + 1 },
+                },
+              });
+            }
+            return result;
           } catch (error) {
             // A lost lease is pause/cancel/takeover, not a tool failure: it
             // must abort the run, not park it or retry it.

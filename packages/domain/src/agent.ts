@@ -12,7 +12,7 @@ export type TaskStatus =
   | "needs_attention"
   | "cancelled";
 /** Why a task parked for the user, from the agent's own last word. */
-export type AttentionReason = "stalled" | "blocked" | "awaiting_input" | "failed";
+export type AttentionReason = "stalled" | "blocked" | "awaiting_input" | "failed" | "mandate";
 export interface TaskAttention {
   reason: AttentionReason;
   /** The agent's last summary before it parked, so the user can judge the state. */

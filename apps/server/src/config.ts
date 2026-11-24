@@ -63,6 +63,10 @@ export interface Config {
   maxChatContinues?: number;
   /** Per-task budget of automatic tool-error recoveries before escalation. */
   maxTaskRecoveries?: number;
+  /** Mutating actions a task's mandate allows before the executor parks it. */
+  taskMandateActions?: number;
+  /** Days before a task's mandate expires (renewed by a human retry). */
+  taskMandateDays?: number;
   /** Concurrent browser sessions the worker opens for one deployment. */
   maxBrowserSessions?: number;
   /** Close browser sessions idle this long, and evict LRU idle ones at the limit. */
@@ -177,6 +181,8 @@ export function readConfig(): Config {
     workerToken: process.env.WORKER_TOKEN,
     taskWorkerEnabled: process.env.TASK_WORKER_ENABLED !== "false",
     chatWorkerEnabled: process.env.CHAT_WORKER_ENABLED !== "false",
+    taskMandateActions: Number(process.env.TASK_MANDATE_ACTIONS ?? 200) || 200,
+    taskMandateDays: Number(process.env.TASK_MANDATE_DAYS ?? 7) || 7,
     // ponytail: one number bounds both the worker pool and parallel sub-agents;
     // split them only if sub-agents ever need a separate budget.
     agentMaxParallel: Math.max(1, Math.min(10, Number(process.env.AGENT_MAX_PARALLEL ?? 3) || 3)),

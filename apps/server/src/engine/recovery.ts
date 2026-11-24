@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { LostLeaseError } from "./worker.ts";
 
 /**
  * Tool-error recovery: classify a failure, retry what is transient, remediate
@@ -108,6 +109,9 @@ export async function withRecovery<T>(run: () => Promise<T>, context: RecoveryCo
       return await run();
     } catch (error) {
       context.error = error;
+      // A lost lease means another owner has the task: no local retry can
+      // recover it, and any retry would re-run tools under a stale lease.
+      if (error instanceof LostLeaseError) throw error;
       const klass = classify(message());
       const fp = fingerprint(context.tool, context.args);
       // Loop detection: the same failing call with the same arguments twice.

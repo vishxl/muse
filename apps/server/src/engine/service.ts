@@ -40,6 +40,7 @@ import { CHAT_LEASE_MS, claimChatRun, readChatRun, saveChatRunFenced } from "./c
 import { ChatWorker } from "./chat-worker.ts";
 import { ConversationAgent } from "./conversation.ts";
 import { analyzeSpending } from "./finance.ts";
+import { renewMandate, type TaskMandate } from "./mandate.ts";
 import { executeModelTask, taskAnswers } from "./model.ts";
 import {
   countPageDiff,
@@ -449,6 +450,20 @@ export class AgentService {
                 : "",
         // Marking done clears the parked reason so the UI shows a clean success.
         ...(action === "complete" ? { attention: null } : {}),
+        // Mandate renewal (Phase 4): a human retry of a mandate-parked task
+        // re-grants one fresh allowance and extends the deadline — the only
+        // renewal rule a mandate carries.
+        ...(action === "retry" && task.attention?.reason === "mandate" && task.state.mandate
+          ? {
+              state: {
+                ...task.state,
+                mandate: renewMandate(
+                  task.state.mandate as TaskMandate,
+                  (this.config.taskMandateDays ?? 7) * 86_400_000,
+                ),
+              },
+            }
+          : {}),
       },
     );
     if (!updated) throw new AppError("Task changed; refresh and try again", 409);
