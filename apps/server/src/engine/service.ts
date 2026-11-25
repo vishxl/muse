@@ -271,11 +271,12 @@ export class AgentService {
   }
   async snapshot(owner: string): Promise<AgentWorkspace> {
     await this.ensure(owner);
-    const [tasks, goals, monitors, ideas, memories, artifacts, notifications, identity] =
+    const [tasks, goals, monitors, watches, ideas, memories, artifacts, notifications, identity] =
       await Promise.all([
         this.db.list<AgentTask>(owner, "tasks"),
         this.db.list<Goal>(owner, "goals"),
         this.db.list<Monitor>(owner, "monitors"),
+        this.db.list<Watch>(owner, "watches"),
         this.db.list<Idea>(owner, "ideas"),
         this.db.list<AgentMemory>(owner, "memories"),
         this.db.list<AgentArtifact>(owner, "agent-artifacts"),
@@ -287,6 +288,7 @@ export class AgentService {
       tasks,
       goals,
       monitors,
+      watches,
       ideas,
       memories,
       artifacts,

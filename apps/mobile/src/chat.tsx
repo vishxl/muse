@@ -30,6 +30,7 @@ import { confirmedJevSelection, displayJevUserMessage, latestJevPanelId } from "
 import { JevInteractionContext, JevToolCard } from "./jev-tool-card";
 import { MailToolCard } from "./mail-tool-card";
 import { SearchToolCard } from "./search-tool-card";
+import { TakeoverToolCard } from "./takeover-tool-card";
 import { TaskThreadCard } from "./thread-artifacts";
 import { type Selection, useMuseThread } from "./threads";
 import { Button, Card, CheckRow, colors, ErrorNotice, s } from "./ui";
@@ -46,6 +47,7 @@ const toolCards: Record<string, (p: ToolRenderProps) => React.JSX.Element> = {
   search_mail: ({ result, loading }) => <MailToolCard search result={result} loading={loading} />,
   read_mail_thread: ({ result, loading }) => <MailToolCard result={result} loading={loading} />,
   search_web: ({ result, loading }) => <SearchToolCard result={result} loading={loading} />,
+  request_human_takeover: ({ result }) => <TakeoverToolCard result={result} />,
   browse_web: ({ args, result, loading }) => (
     <BrowserToolCard url={(args as { url?: string })?.url} result={result} loading={loading} />
   ),

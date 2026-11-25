@@ -354,9 +354,20 @@ export class BrowserService {
   async takeoverForThread(owner: string, threadId: string) {
     const association = await this.db.get<ChatBrowser>(owner, "chat-browsers", threadId);
     if (!association) throw new AppError("No browser session for this thread yet", 409);
-    const session = await this.get(owner, association.sessionId);
-    const preview = await this.preview(owner, association.sessionId).catch(() => null);
-    return { sessionId: association.sessionId, session, preview };
+    const takeover = await this.takeover(owner, association.sessionId);
+    return { sessionId: takeover.sessionId, session: takeover.session, preview: takeover.preview };
+  }
+
+  /** The takeover/live-view surface for one open session (delegated-task path):
+   * the signed preview URL the app can open — it cannot fail to build, so the
+   * handoff always carries a usable live view. */
+  async takeover(owner: string, sessionId: string) {
+    const session = await this.get(owner, sessionId);
+    return {
+      sessionId,
+      session,
+      preview: this.auth.sign(owner, `/api/browsers/${sessionId}/preview`),
+    };
   }
 
   async close(owner: string, id: string) {

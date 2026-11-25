@@ -573,6 +573,24 @@ export async function executeModelTask(
       },
     ),
     tool(
+      "request_human_takeover",
+      "Hand this task's open browser session to the user for a step you cannot or should not do (password entry, payment, sensitive confirmation). The task parks until the user finishes; continue from their completed page state via read_web on resume.",
+      z.object({ reason: z.string().min(1).max(500) }),
+      async ({ reason }) => {
+        if (typeof task.state.browserId !== "string")
+          return { error: "No browser session is open for this task. Use read_web first." };
+        const takeover = await service.browser.takeover(owner, task.state.browserId);
+        const liveView = takeover.preview;
+        outcome = {
+          status: "waiting_input",
+          question: `Human takeover requested: ${reason}. Finish the step in the live view (${liveView}), then reply to resume.`,
+          attention: { reason: "awaiting_input", summary: `Human takeover: ${reason}` },
+        };
+        await ctx.event("approval", "Browser handed to the user", reason);
+        return { handedOff: true, sessionId: takeover.sessionId, liveViewUrl: liveView, reason };
+      },
+    ),
+    tool(
       "finish_task",
       "Finish only when the requested outcome is actually achieved",
       z.object({ summary: z.string().min(1).max(8000) }),

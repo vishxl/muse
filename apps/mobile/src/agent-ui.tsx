@@ -1250,6 +1250,7 @@ export function GoalsScreen() {
   const goal = data?.goals.find((item) => item.id === selectedGoal);
   const monitor = data?.monitors.find((item) => item.id === selectedMonitor);
   const monitors = data?.monitors || [];
+  const watches = data?.watches || [];
   return (
     <View style={{ gap: 22 }}>
       <AgentStatus />
@@ -1301,6 +1302,43 @@ export function GoalsScreen() {
           <Button small onPress={() => setShowAll(!showAll)}>
             {showAll ? "Show less" : `Show ${monitors.length - 3} more`}
           </Button>
+        )}
+      </View>
+      <View style={{ height: 1, backgroundColor: colors.line }} />
+      <View style={{ gap: 8 }}>
+        <View style={[s.row, { gap: 10, marginBottom: 5 }]}>
+          <View
+            style={{
+              width: 16,
+              height: 16,
+              borderRadius: 8,
+              borderWidth: 5,
+              borderColor: "#E3E9ED",
+              backgroundColor: "#8896A3",
+            }}
+          />
+          <Text style={[s.heading, { color: "#5A6470" }]}>Watches</Text>
+        </View>
+        {watches.map((item) => (
+          <View key={item.id} style={[s.row, { gap: 12, paddingVertical: 13 }]}>
+            <Bell size={21} color="#A7AAAC" />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={s.text}>{item.title}</Text>
+              <Text numberOfLines={1} style={s.muted}>
+                {item.status === "active"
+                  ? item.mode === "auto"
+                    ? "Acts when new mail or files match"
+                    : "Notifies when new mail or files match"
+                  : "Paused"}
+              </Text>
+            </View>
+          </View>
+        ))}
+        {!watches.length && (
+          <Text style={[s.muted, { paddingVertical: 10 }]}>
+            Watches act on new mail or computer files only when their criteria match — ask for one
+            in chat.
+          </Text>
         )}
       </View>
       <View style={{ height: 1, backgroundColor: colors.line }} />

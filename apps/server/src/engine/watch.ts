@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Watch } from "../../../../packages/domain/src/agent.ts";
 import type { Mail } from "../../../../packages/domain/src/index.ts";
 import type { ComputerService } from "../computer.ts";
 import type { Store } from "../db.ts";
@@ -10,22 +11,8 @@ import type { Store } from "../db.ts";
  * or spawn a task (auto). Nothing here runs on a bare schedule: the trigger
  * layer only evaluates events that actually arrived.
  */
+export type { Watch } from "../../../../packages/domain/src/agent.ts";
 export type WatchSource = "mail" | "computer-files";
-export type Watch = {
-  id: string;
-  title: string;
-  source: WatchSource;
-  /** Substring match on the sender (mail) or path (computer files). */
-  from?: string;
-  /** Any-keyword match on the event summary + detail. */
-  keywords?: string[];
-  /** Task prompt when auto mode accepts a matched event. */
-  prompt: string;
-  /** observe (default) records a would-act notification and spawns nothing. */
-  mode: "observe" | "auto";
-  status: "active" | "paused";
-  createdAt: string;
-};
 export type SourceEvent = {
   id: string;
   source: WatchSource;

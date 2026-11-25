@@ -508,6 +508,7 @@ export class ConversationAgent extends AbstractAgent {
                   else await saveChatRun(this.service.db, this.owner, state);
                   return {
                     handedOff: true,
+                    threadId: input.threadId,
                     sessionId: takeover.sessionId,
                     liveViewUrl: takeover.preview ?? null,
                     reason,

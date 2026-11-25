@@ -84,6 +84,11 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
       .parse(await c.req.json());
     return c.json(await service.controlMonitor(c.get("owner"), c.req.param("id"), action));
   });
+  app.get("/watches", async (c) => c.json(await service.listWatches(c.get("owner"))));
+  app.post("/watches/:id/control", async (c) => {
+    const { action } = z.object({ action: z.enum(["pause", "resume"]) }).parse(await c.req.json());
+    return c.json(await service.controlWatch(c.get("owner"), c.req.param("id"), action));
+  });
   app.post("/ideas/refresh", async (c) => c.json(await service.refreshIdeas(c.get("owner"))));
   app.post("/ideas/:id", async (c) => {
     const body = z

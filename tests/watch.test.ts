@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 import { createStore } from "../apps/server/src/db.ts";
 import {
@@ -146,4 +147,47 @@ test("a watch is not retroactive: events from before it existed never fire", asy
   } finally {
     await db.close();
   }
+});
+
+test("watches: REST list, control, and workspace snapshot", async (t) => {
+  const fixture = await import("./helpers/browser.ts").then((m) =>
+    m.browserFixture(t, () => ({ data: {} })),
+  );
+  await (await import("./helpers/model.ts")).modelFixture(t, () => undefined);
+  const { createApp } = await import("../apps/server/src/app.ts");
+  const server = await createApp(fixture.db, {
+    ...fixture.config,
+    agentBackend: "model" as const,
+    model: "openai/fixture",
+  });
+  t.after(() => server.agent.stop());
+  const created = await server.agent.createWatch("local-user", {
+    title: "REST watch",
+    source: "mail",
+    keywords: ["hello"],
+    prompt: "Greet the sender.",
+  });
+  const session = await server.auth.session();
+  const auth = { Authorization: `Bearer ${session.token}` };
+  const list = await server.app.request("/api/agent/watches", { headers: auth });
+  assert.equal(list.status, 200);
+  const watches = (await list.json()) as { id: string; status: string }[];
+  assert.equal(
+    watches.some((w) => w.id === created.id),
+    true,
+  );
+  const snap = await server.app.request("/api/agent", { headers: auth });
+  const snapData = (await snap.json()) as { watches: { id: string }[] };
+  assert.equal(
+    snapData.watches.some((w) => w.id === created.id),
+    true,
+  );
+  const paused = await server.app.request(`/api/agent/watches/${created.id}/control`, {
+    method: "POST",
+    headers: { ...auth, "content-type": "application/json" },
+    body: JSON.stringify({ action: "pause" }),
+  });
+  assert.equal(paused.status, 200);
+  const savedWatch = await fixture.db.get("local-user", "watches", created.id);
+  assert.equal((savedWatch as { status: string }).status, "paused");
 });

@@ -145,12 +145,26 @@ export interface AgentWorkspace {
   tasks: AgentTask[];
   goals: Goal[];
   monitors: Monitor[];
+  watches: Watch[];
   ideas: Idea[];
   memories: AgentMemory[];
   artifacts: AgentArtifact[];
   notifications: AgentNotification[];
   identity: AgentIdentity;
   worker: { running: boolean; lastTickAt?: string };
+}
+/** A proactive watch over a source (see the observe-mode pipeline). Pause/resume
+ * via control; observe mode only notifies, auto spawns the task prompt. */
+export interface Watch {
+  id: string;
+  title: string;
+  source: "mail" | "computer-files";
+  from?: string;
+  keywords?: string[];
+  prompt: string;
+  mode: "observe" | "auto";
+  status: "active" | "paused";
+  createdAt: string;
 }
 export const createTaskSchema = z.object({
   title: z.string().trim().min(1).max(160).optional(),
