@@ -181,8 +181,14 @@ export function readConfig(): Config {
     workerToken: process.env.WORKER_TOKEN,
     taskWorkerEnabled: process.env.TASK_WORKER_ENABLED !== "false",
     chatWorkerEnabled: process.env.CHAT_WORKER_ENABLED !== "false",
-    taskMandateActions: Number(process.env.TASK_MANDATE_ACTIONS ?? 200) || 200,
-    taskMandateDays: Number(process.env.TASK_MANDATE_DAYS ?? 7) || 7,
+    // Number.isFinite, not `|| default`: a zero action budget is a valid
+    // (immediately parking) mandate, not "unset".
+    taskMandateActions: Number.isFinite(Number(process.env.TASK_MANDATE_ACTIONS))
+      ? Number(process.env.TASK_MANDATE_ACTIONS)
+      : 200,
+    taskMandateDays: Number.isFinite(Number(process.env.TASK_MANDATE_DAYS))
+      ? Number(process.env.TASK_MANDATE_DAYS)
+      : 7,
     // ponytail: one number bounds both the worker pool and parallel sub-agents;
     // split them only if sub-agents ever need a separate budget.
     agentMaxParallel: Math.max(1, Math.min(10, Number(process.env.AGENT_MAX_PARALLEL ?? 3) || 3)),
