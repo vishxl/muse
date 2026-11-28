@@ -145,6 +145,11 @@ async function* runEvents(
   const callCounts = new Map<string, number>();
   const REPEAT_EXEC_LIMIT = 3;
   const REPEAT_RUN_LIMIT = 6;
+  // Tripped when a fingerprint crosses the run limit: the loop strategy reads
+  // it and stops after the in-flight turn. Throwing from the tool handler is
+  // NOT enough — the SDK converts the throw into an error tool result and the
+  // model keeps calling (observed: 1280 identical list_routines calls).
+  let stuckLoop = false;
   const repeatKey = (toolName: string, args: unknown) =>
     createHash("sha256")
       .update(`${toolName}:${JSON.stringify(args ?? null)}`)
@@ -163,18 +168,20 @@ async function* runEvents(
           const key = repeatKey(tool.name, args);
           const count = (callCounts.get(key) ?? 0) + 1;
           callCounts.set(key, count);
-          if (count > REPEAT_RUN_LIMIT)
-            throw new Error(
-              `Tool ${tool.name} was called ${count} times with identical arguments. ` +
-                "The run is stuck in a loop and has been stopped.",
-            );
+          if (count > REPEAT_RUN_LIMIT) {
+            stuckLoop = true;
+            return `Error: tool ${tool.name} has now been called ${count} times with identical ` +
+              "arguments. The run is stuck in a loop and has been stopped. Do not call this tool again.";
+          }
           if (count > REPEAT_EXEC_LIMIT)
             return `Error: identical call to ${tool.name} repeated ${count} times. Do different work, or finish the task.`;
           return tool.execute(args);
         }),
       ),
       agentLoopStrategy: (state) =>
-        maxIterations(options.maxSteps)(state) && (options.shouldContinue?.() ?? true),
+        maxIterations(options.maxSteps)(state) &&
+        (options.shouldContinue?.() ?? true) &&
+        !stuckLoop,
       abortController: controller,
       threadId: input.threadId,
       runId: input.runId,
