@@ -63,6 +63,23 @@ export function evaluatePolicy(
   return "allow";
 }
 
+/** Explicit allow rules override an approve verdict only when the allow rule
+ * was created later than the approve rule — that is what "always allow"
+ * means: the user's grant outranks the older review demand. Deny always wins. */
+export function evaluatePolicyWithGrant(
+  rules: PolicyRule[],
+  facts: PolicyFacts,
+): "allow" | "deny" | "approve" {
+  const hits = rules
+    .filter((r) => r.enabled && matches(r, facts))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  if (hits.some((r) => r.effect === "deny")) return "deny";
+  const latest = hits[hits.length - 1];
+  if (latest?.effect === "allow") return "allow";
+  if (hits.some((r) => r.effect === "approve")) return "approve";
+  return "allow";
+}
+
 export type GatewayResult =
   | { type: "allow" }
   | { type: "deny"; message: string }
@@ -102,7 +119,7 @@ export async function gatewayRun(
     }
   }
   const rules = await deps.db.list<PolicyRule>(deps.owner, "policies");
-  const verdict = evaluatePolicy(rules, { tool, kind, agentId: deps.agentId, pageHost });
+  const verdict = evaluatePolicyWithGrant(rules, { tool, kind, agentId: deps.agentId, pageHost });
   const keyId = createHash("sha256")
     .update(`gateway:${deps.owner}:${argsKey(tool, args)}`)
     .digest("hex");
