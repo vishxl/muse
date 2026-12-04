@@ -1,24 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  browserWorkerUrl,
-  type Config,
-  readConfig,
-  shadowedEnvKeys,
-} from "../apps/server/src/config.ts";
+import { browserWorkerUrl, readConfig, shadowedEnvKeys } from "../apps/server/src/config.ts";
 
-const sampleConfig: Config = {
-  mode: "sample",
-  port: 8787,
-  host: "127.0.0.1",
-  publicUrl: "http://localhost:8787",
-  dataDir: ".openmuse",
-  agentBackend: "sample",
-  googleRedirectUri: "http://localhost:8787/api/google/callback",
-  allowedOrigins: ["http://localhost:8081"],
-};
-
-// Threads are native now; the hosted Intelligence key is optional and nothing gates on it.
+// Threads are native now; nothing gates on a hosted key.
 
 test("web search is enabled by default with an explicit opt-out", (t) => {
   const previous = { ...process.env };

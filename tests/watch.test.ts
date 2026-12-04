@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import test, { type TestContext } from "node:test";
+import test from "node:test";
 import { createStore } from "../apps/server/src/db.ts";
 import {
   sourceEvents,
@@ -38,7 +37,7 @@ const watch = (overrides: Partial<Watch> = {}): Watch => ({
   ...overrides,
 });
 
-test("sourceEvents collects mail once and dedupes on re-collection", async (t) => {
+test("sourceEvents collects mail once and dedupes on re-collection", async (_t) => {
   const db = await createStore();
   try {
     await db.put(OWNER, "mail", mail("m1", "billing@acme.com", "Your invoice #42"));
@@ -59,7 +58,7 @@ test("sourceEvents collects mail once and dedupes on re-collection", async (t) =
   }
 });
 
-test("the gate is deterministic: source, sender and keyword criteria", async (t) => {
+test("the gate is deterministic: source, sender and keyword criteria", async (_t) => {
   const event = {
     id: "mail:m1",
     source: "mail" as const,
@@ -138,7 +137,7 @@ test("observe mode notifies without spawning; auto spawns once per event", async
   );
 });
 
-test("a watch is not retroactive: events from before it existed never fire", async (t) => {
+test("a watch is not retroactive: events from before it existed never fire", async (_t) => {
   const db = await createStore();
   try {
     const events = await sourceEvents(db, OWNER, null); // empty store

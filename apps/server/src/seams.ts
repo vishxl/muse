@@ -82,7 +82,7 @@ export interface ToolRegistry {
   tools(ctx: ToolContext): ToolDef[];
 }
 
-// Client: replaces useThreads.
+// Client: replaces the hosted thread-list hook.
 // Callers: threads.tsx:115.
 export interface ThreadListClient {
   list(o: {

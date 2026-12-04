@@ -4,7 +4,7 @@ OpenMuse stores conversations on the server's own database. Chat messages, tool 
 
 ## Threads
 
-No external Intelligence key is required. The server saves an owner-bound main thread ID before the first message, so reloading during the first run retains the same conversation. Side chats create a fresh client thread ID and persist on their first run.
+No external hosted key is required. The server saves an owner-bound main thread ID before the first message, so reloading during the first run retains the same conversation. Side chats create a fresh client thread ID and persist on their first run.
 
 The conversation menu uses the REST thread routes (`/api/threads`) to list, rename, archive, restore and paginate conversations. Selecting a saved conversation replays the thread from the server (`/api/agent/connect`); visited chats remain mounted during navigation, preserving their drafts and queues. Stop explicitly aborts the run through `/api/agent/stop`.
 

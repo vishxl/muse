@@ -34,7 +34,7 @@ export type ToolCardRegistry = Record<
   (p: { args: unknown; result?: unknown; loading: boolean }) => React.JSX.Element
 >;
 
-// Client: replaces useThreads.
+// Client: replaces the hosted thread-list hook.
 // Callers: threads.tsx:115.
 export interface ThreadListClient {
   list(o: {

@@ -58,7 +58,9 @@ const budgetNote = (pending: string[]) =>
   'Say "continue" to keep going, or start a fresh request.';
 
 export function evaluateChain(facts: ChainFacts): ChainVerdict {
-  const { chainCount, maxChain, sawToolWork, sawMutatingWork } = facts;
+  // sawToolWork rides on ChainFacts (callers persist it) but the verdict logic
+  // keys on sawMutatingWork: read-only tool churn alone never justifies a link.
+  const { chainCount, maxChain, sawMutatingWork } = facts;
   const budgetExhausted = chainCount >= maxChain;
   const units = facts.manifest?.units ?? [];
   const pendingUnits = units.filter((u) => u.state === "pending").map((u) => u.name);

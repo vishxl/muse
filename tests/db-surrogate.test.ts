@@ -12,7 +12,7 @@ import { createStore, wellFormed } from "../apps/server/src/db.ts";
  * "invalid input syntax for type json" (PGlite), killing the tool call. The
  * store now sanitizes every write payload.
  */
-test("writes tolerate lone surrogates instead of failing the insert", async (t) => {
+test("writes tolerate lone surrogates instead of failing the insert", async () => {
   const directory = await mkdtemp(join(tmpdir(), "openmuse-surrogate-"));
   const db = await createStore({ dataDir: directory });
   try {

@@ -192,7 +192,7 @@ test("an unrecoverable tool failure parks the task and notifies with what was tr
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   // The model asks for a tool whose fixture implementation fails fatally.
-  const { requests } = await modelFixture(t, (index) =>
+  await modelFixture(t, (index) =>
     index === 0 ? { name: "read_workspace", arguments: { section: "all" } } : undefined,
   );
   const directory = await mkdtemp(join(tmpdir(), "openmuse-recovery-"));

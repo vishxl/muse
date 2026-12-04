@@ -12,19 +12,13 @@ import {
   View,
 } from "react-native";
 import { z } from "zod";
-import { type AgentEvent, ConversationAgent, type Message } from "./agent-store";
+import { ConversationAgent } from "./agent-store";
 import { useAgentWorkspace } from "./agent-workspace";
 import { AssistantResponse } from "./assistant-response";
 import { BackgroundUpdates } from "./background-updates";
 import { BrowserRunContext, BrowserToolCard } from "./browser-tool-card";
 import { ConversationQueue, type QueuedMessage } from "./conversation-queue";
-import {
-  ConversationTurnError,
-  replayedRunError,
-  runConversationTurn,
-  showsRunError,
-  threadLocked,
-} from "./conversation-run";
+import { ConversationTurnError, showsRunError, threadLocked } from "./conversation-run";
 import { DesktopToolCard } from "./desktop-tool-card";
 import { confirmedJevSelection, displayJevUserMessage, latestJevPanelId } from "./jev-actions";
 import { JevInteractionContext, JevToolCard } from "./jev-tool-card";
@@ -36,7 +30,6 @@ import { type Selection, useMuseThread } from "./threads";
 import { Button, Card, CheckRow, colors, ErrorNotice, s } from "./ui";
 import { useWorkspace } from "./workspace";
 
-const displayParameters = z.record(z.string(), z.unknown());
 // The composer pill shows focus with its border, so the browser's ring inside it is noise.
 // Chrome draws `outline-style: auto` at any width, so only `none` removes it; React Native's
 // types omit that value, but react-native-web passes it through.
@@ -72,15 +65,13 @@ const toolCards: Record<string, (p: ToolRenderProps) => React.JSX.Element> = {
   ),
 };
 
-/** Registers the tool card registry on a context so tool calls render inline. */
-let sharedToolCards: Record<string, (p: ToolRenderProps) => React.JSX.Element> = {};
+/** Renders the tool card registry; mounting it wires renderers for tool calls. */
 export function WorkspaceTools() {
   const { workspace, section } = useWorkspace();
   // The server gets workspace state in the run request's context field; the
   // registration below only wires the renderers.
   void section;
   void workspace;
-  sharedToolCards = toolCards;
   return null;
 }
 function ServerToolCard({

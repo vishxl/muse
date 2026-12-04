@@ -13,3 +13,4 @@ apps/mobile/android/
 *.tsbuildinfo
 artifacts/
 .bench-v2/
+graphify-out/

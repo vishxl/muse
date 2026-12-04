@@ -1,7 +1,7 @@
 /**
  * End-to-end exercise of the native thread store (post step 2, pre step 3).
  * Boots the real server, then drives the native thread routes over real HTTP
- * the same way the client's useThreads hook does. Saves output to
+ * the same way the client's thread-list hook does. Saves output to
  * artifacts/e2e-threads-demo.json.
  */
 
@@ -12,7 +12,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const dataDir = await mkdtemp(join(tmpdir(), "openmuse-e2e-"));
-const port = 8787;
+// 8787 is the live server's port; pick a free one so the script can run beside it.
+const port = 8797;
 
 const child = spawn("pnpm", ["exec", "tsx", "apps/server/src/index.ts"], {
   cwd: "/Users/vishal/personal_agent/openmuse",
@@ -21,7 +22,7 @@ const child = spawn("pnpm", ["exec", "tsx", "apps/server/src/index.ts"], {
     PATH: `${process.env.HOME}/.nvm/versions/node/v24.21.0/bin:${process.env.PATH}`,
     DATA_DIR: dataDir,
     PORT: String(port),
-    MODE: "sample",
+    WORKSPACE_MODE: "sample",
     AGENT_BACKEND: "sample",
   },
   stdio: ["ignore", "pipe", "pipe"],
@@ -85,50 +86,39 @@ const h = (body?: unknown) =>
 await call("main-thread (provision)", "/api/main-thread", { ...h() });
 await call("main-thread (re-open)", "/api/main-thread", { ...h() });
 
-await call("threads list (empty)", "/api/copilotkit/threads?agentId=default", { ...h() });
-await call(
-  "threads list (forged userId)",
-  "/api/copilotkit/threads?agentId=default&userId=forged",
-  {
-    ...h(),
-  },
-);
+await call("threads list (empty)", "/api/threads", { ...h() });
 
 const main = await call("main-thread id", "/api/main-thread", { ...h() });
 const mainId = (main.body as { threadId: string }).threadId;
 
-await call("rename", `/api/copilotkit/threads/${mainId}`, {
+await call("rename", `/api/threads/${mainId}`, {
   method: "PATCH",
   ...h({ name: "Trip planning" }),
 });
-await call("list (after rename)", "/api/copilotkit/threads?agentId=default", { ...h() });
-await call("archive", `/api/copilotkit/threads/${mainId}/archive`, {
+await call("list (after rename)", "/api/threads", { ...h() });
+await call("archive", `/api/threads/${mainId}/archive`, {
   method: "POST",
-  ...h({ agentId: "default" }),
+  ...h({}),
 });
-await call("list (after archive)", "/api/copilotkit/threads?agentId=default", { ...h() });
-await call(
-  "list (includeArchived)",
-  "/api/copilotkit/threads?agentId=default&includeArchived=true",
-  {
-    ...h(),
-  },
-);
-await call("unarchive (PATCH archived:false)", `/api/copilotkit/threads/${mainId}`, {
+await call("list (after archive)", "/api/threads", { ...h() });
+await call("list (includeArchived)", "/api/threads?includeArchived=true", {
+  ...h(),
+});
+await call("unarchive (PATCH archived:false)", `/api/threads/${mainId}`, {
   method: "PATCH",
   ...h({ archived: false }),
 });
-await call("messages (empty)", `/api/copilotkit/threads/${mainId}/messages`, { ...h() });
+await call("messages (empty)", `/api/threads/${mainId}/messages`, { ...h() });
 
-await call("unauthenticated list", "/api/copilotkit/threads?agentId=default", {
+await call("unauthenticated list", "/api/threads", {
   headers: { "Content-Type": "application/json" },
 });
 
-await call("main-thread (delete)", `/api/copilotkit/threads/${mainId}`, {
+await call("main-thread (delete)", `/api/threads/${mainId}`, {
   method: "DELETE",
-  ...h({ agentId: "default" }),
+  ...h({}),
 });
-await call("list (after delete)", "/api/copilotkit/threads?agentId=default", { ...h() });
+await call("list (after delete)", "/api/threads", { ...h() });
 
 // Native run API (step 3): run streams SSE events, connect replays, stop aborts.
 const turn = await fetch(`http://localhost:${port}/api/agent/run`, {
@@ -153,7 +143,7 @@ await call("connect (replay)", "/api/agent/connect", {
   ...h({ threadId: "e2e-run-thread" }),
 });
 await call("stop (idle thread)", "/api/agent/stop/e2e-run-thread", { method: "POST", ...h({}) });
-await call("messages (after run)", `/api/copilotkit/threads/e2e-run-thread/messages`, { ...h() });
+await call("messages (after run)", `/api/threads/e2e-run-thread/messages`, { ...h() });
 
 await mkdir("artifacts", { recursive: true });
 await writeFile(
@@ -161,7 +151,7 @@ await writeFile(
   JSON.stringify({ steps, serverOutput: serverOutput.join("") }, null, 2),
 );
 
-const failed = steps.filter((s) => s.status !== 200);
+const failed = steps.filter((s) => s.status !== 200 && s.step !== "unauthenticated list");
 console.log(`${steps.length} steps, ${failed.length} failed`);
 for (const s of steps) {
   console.log(`${s.status === 200 ? "ok" : "!!"} ${s.status} ${s.step}`);

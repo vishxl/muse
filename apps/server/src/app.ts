@@ -232,7 +232,7 @@ export async function createApp(
     await threads.getOrCreate({ threadId: main.threadId, owner });
     return c.json({ threadId: main.threadId, existing: true });
   });
-  // Native thread CRUD (the client's useThreads wire protocol).
+  // Native thread CRUD (the client's thread-list wire protocol).
   app.get("/api/threads", async (c) => {
     const page = await threads.list({
       owner: c.get("owner"),

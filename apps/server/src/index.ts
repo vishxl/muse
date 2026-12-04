@@ -25,7 +25,8 @@ await db.recoverInterruptedActions();
 const { app, agent } = await createApp(db, config);
 if (config.taskWorkerEnabled) agent.start();
 // Periodic checkpoint keeps the WAL small so a hard kill has less to tear.
-const checkpointTimer = setInterval(() => {
+// Process-lifetime by design; never cleared.
+setInterval(() => {
   void db.checkpoint().catch(() => {});
 }, 60_000);
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, () =>

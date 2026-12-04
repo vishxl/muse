@@ -235,7 +235,11 @@ async function* runEvents(
     // aborting the wedged chat() attempt and restarting it from this
     // transcript, so work continues instead of hanging the run forever.
     const history: AgUiMessage[] = messages.map((m) => ({ ...m }));
-    let pendingAssistant: (AgUiMessage & { toolCalls?: { id: string; function: { name: string; arguments: string } }[] }) | null = null;
+    let pendingAssistant:
+      | (AgUiMessage & {
+          toolCalls?: { id: string; function: { name: string; arguments: string } }[];
+        })
+      | null = null;
     const flushAssistant = () => {
       if (!pendingAssistant) return;
       const content = typeof pendingAssistant.content === "string" ? pendingAssistant.content : "";
@@ -255,8 +259,10 @@ async function* runEvents(
           callCounts.set(fingerprint, count);
           if (count > REPEAT_RUN_LIMIT) {
             stuckLoop = true;
-            return `Error: tool ${tool.name} has now been called ${count} times with identical ` +
-              "arguments. The run is stuck in a loop and has been stopped. Do not call this tool again.";
+            return (
+              `Error: tool ${tool.name} has now been called ${count} times with identical ` +
+              "arguments. The run is stuck in a loop and has been stopped. Do not call this tool again."
+            );
           }
           if (count > REPEAT_EXEC_LIMIT)
             return `Error: identical call to ${tool.name} repeated ${count} times. Do different work, or finish the task.`;
@@ -266,10 +272,10 @@ async function* runEvents(
     const INACTIVITY_MS = 120_000;
     const MAX_STALL_RECOVERIES = 3;
     let recoveries = 0;
-    let attempts = 0;
+    let _attempts = 0;
     while (true) {
       if (signal.aborted) return;
-      attempts++;
+      _attempts++;
       const attemptController = new AbortController();
       currentAttempt = attemptController;
       const stream = chat({
@@ -339,7 +345,12 @@ async function* runEvents(
             phase = "calling";
             flushAssistant();
             if (!pendingAssistant)
-              pendingAssistant = { id: randomUUID(), role: "assistant", content: "", toolCalls: [] };
+              pendingAssistant = {
+                id: randomUUID(),
+                role: "assistant",
+                content: "",
+                toolCalls: [],
+              };
             if (chunk.toolCallId)
               pendingAssistant.toolCalls?.push({
                 id: chunk.toolCallId,

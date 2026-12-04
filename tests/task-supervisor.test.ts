@@ -25,7 +25,7 @@ const baseConfig = {
 };
 
 async function withServer<T>(
-  t: TestContext,
+  _t: TestContext,
   config: Record<string, unknown>,
   body: (
     server: Awaited<ReturnType<typeof createApp>>,

@@ -117,7 +117,7 @@ export function createDemoMock(options: DemoMockOptions = {}): DemoMock {
     choices: [{ index: 0, delta, finish_reason: finishReason }],
   });
   async function handle(request: IncomingMessage, res: ServerResponse) {
-    if (!request.url || !request.url.endsWith("/chat/completions")) {
+    if (!request.url?.endsWith("/chat/completions")) {
       res.writeHead(404);
       res.end();
       return;

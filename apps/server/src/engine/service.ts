@@ -113,7 +113,7 @@ export class AgentService {
    */
   async releaseChatTakeover(owner: string, threadId: string, reason: string): Promise<void> {
     const state = await readChatRun(this.db, owner, threadId);
-    if (!state || state.status !== "waiting_takeover" || !state.takeover)
+    if (state?.status !== "waiting_takeover" || !state.takeover)
       throw new AppError("No takeover is waiting on this thread", 409);
     let pageText = "";
     try {

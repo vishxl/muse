@@ -346,8 +346,6 @@ export async function createBrowserManager(
       serial(id, async () => {
         const { page } = active(id);
         const { type, x, y, key, text, deltaY, selector, optionValue } = input;
-        const bounded = (value: unknown, max: number) =>
-          typeof value === "string" && value.length > 0 && value.length <= max ? value : null;
         if (
           type === "click" &&
           typeof x === "number" &&

@@ -103,7 +103,7 @@ export function useMuseThread() {
   if (!context) throw new Error("Threads provider is unavailable");
   return context;
 }
-/** The thread list, replacing the hosted `useThreads` hook. */
+/** The thread list, replacing the hosted thread-list hook. */
 function useThreadList() {
   const { api } = useWorkspace();
   // Memoized: a fresh client each render would re-trigger the list effect below forever.

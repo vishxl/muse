@@ -42,7 +42,7 @@ export async function createSession(
   return payload;
 }
 
-/** Thread list over the native REST routes (the `useThreads` replacement). */
+/** Thread list over the native REST routes (the hosted thread-list replacement). */
 export class RestThreadListClient {
   constructor(private readonly api: MuseApi) {}
   async list(o: {
