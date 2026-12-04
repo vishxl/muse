@@ -638,6 +638,7 @@ export class WorkspaceService {
     throw new AppError("This action kind has no managed-connector path", 422);
   }
   async prepare(owner: string, input: ProposalInput, connectionId?: string) {
+    if (input.kind === "gateway.tool") return { input };
     if (input.kind === "email.send") {
       for (const id of input.data.attachmentIds) await this.files.get(owner, id);
       return { input };
@@ -662,6 +663,8 @@ export class WorkspaceService {
     connectionId?: string,
     targetVersion?: string,
   ): Promise<string> {
+    if (input.kind === "gateway.tool")
+      throw new AppError("Gateway tool calls execute outside the connector paths", 422);
     if (this.config.mode === "sample") {
       if (input.kind === "email.send") {
         const id = randomUUID();

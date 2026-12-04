@@ -26,6 +26,8 @@ interface Options {
   }>;
   connected: (owner: string) => Promise<boolean>;
   connection?: (owner: string) => Promise<{ id: string; account: string } | null>;
+  /** Executor for gateway-parked tool calls (milestone 2); wired in app.ts. */
+  executeGatewayTool?: (owner: string, tool: string, args: unknown) => Promise<string>;
   now?: () => number;
 }
 export class ActionService {
@@ -61,7 +63,9 @@ export class ActionService {
         ? `Send “${input.data.subject}”`
         : input.kind === "calendar.delete"
           ? `Delete ${input.data.title}`
-          : `${input.kind === "calendar.create" ? "Create" : "Update"} ${input.data.title}`;
+          : input.kind === "gateway.tool"
+            ? `Allow tool “${input.data.tool}”`
+            : `${input.kind === "calendar.create" ? "Create" : "Update"} ${input.data.title}`;
     const createdAt = new Date(this.now()).toISOString();
     const proposal: ActionProposal = {
       id,
@@ -133,19 +137,21 @@ export class ActionService {
       }
       throw new AppError("This review expired. Create a fresh proposal.", 409);
     }
-    if (decision === "approve" && !(await this.options.connected(owner)))
-      throw new AppError("Google is disconnected. Reconnect before approving this action.", 409);
-    if (decision === "approve" && this.options.connection) {
-      const connection = await this.options.connection(owner);
-      if (
-        !connection ||
-        connection.id !== proposal.connectionId ||
-        connection.account !== proposal.account
-      )
-        throw new AppError(
-          "Google account or connection changed. Prepare a new action for the connected account.",
-          409,
-        );
+    if (decision === "approve" && proposal.kind !== "gateway.tool") {
+      if (!(await this.options.connected(owner)))
+        throw new AppError("Google is disconnected. Reconnect before approving this action.", 409);
+      if (this.options.connection) {
+        const connection = await this.options.connection(owner);
+        if (
+          !connection ||
+          connection.id !== proposal.connectionId ||
+          connection.account !== proposal.account
+        )
+          throw new AppError(
+            "Google account or connection changed. Prepare a new action for the connected account.",
+            409,
+          );
+      }
     }
     const claimed = await this.db.claim<ActionProposal>(
       owner,
@@ -182,14 +188,26 @@ export class ActionService {
     }
     let finished: ActionProposal;
     try {
-      const input = proposalSchema.parse({ kind: claimed.kind, data: claimed.data });
-      const result = await this.options.execute(
-        owner,
-        input,
-        claimed.connectionId,
-        claimed.targetVersion,
-      );
-      finished = { ...claimed, status: "succeeded", result };
+      if (claimed.kind === "gateway.tool") {
+        if (!this.options.executeGatewayTool)
+          throw new AppError("Gateway tool execution is not configured", 503);
+        const gatewayData = claimed.data as { tool: string; args: unknown };
+        const result = await this.options.executeGatewayTool(
+          owner,
+          gatewayData.tool,
+          gatewayData.args,
+        );
+        finished = { ...claimed, status: "succeeded", result };
+      } else {
+        const input = proposalSchema.parse({ kind: claimed.kind, data: claimed.data });
+        const result = await this.options.execute(
+          owner,
+          input,
+          claimed.connectionId,
+          claimed.targetVersion,
+        );
+        finished = { ...claimed, status: "succeeded", result };
+      }
     } catch (error) {
       const unknown =
         error instanceof Error &&

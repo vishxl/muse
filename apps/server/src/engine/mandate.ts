@@ -20,7 +20,7 @@ export type TaskMandate = {
 /** Task-path tools that never mutate durable or external state; they do not
  * consume the action budget. Everything else (writes, sends, computer
  * commands, delegations) counts. */
-const READ_ONLY = new Set([
+export const READ_ONLY = new Set([
   "search_mail",
   "read_mail_thread",
   "search_web",

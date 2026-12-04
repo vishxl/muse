@@ -162,6 +162,34 @@ export interface AgentRecord {
   createdAt: string;
   updatedAt: string;
 }
+/** Tool-grant / policy tooling (integration milestone 2). */
+export interface PolicyRule {
+  id: string;
+  enabled: boolean;
+  match: {
+    tool?: string;
+    toolPattern?: string;
+    kinds?: ("read_only" | "destructive" | "normal")[];
+    agentId?: string;
+    pageHostPattern?: string;
+  };
+  effect: "allow" | "deny" | "approve";
+  note?: string;
+  createdAt: string;
+}
+export interface AuditRow {
+  id: string;
+  date: string;
+  taskId?: string;
+  agentId?: string;
+  tool: string;
+  kind: "read_only" | "destructive" | "normal";
+  /** sha256 of the serialized arguments — raw args are never stored. */
+  argsDigest: string;
+  pageHost?: string;
+  verdict: "allow" | "deny" | "approve" | "expired";
+  source: "policy" | "action-service" | "connector";
+}
 export interface AgentWorkspace {
   tasks: AgentTask[];
   goals: Goal[];

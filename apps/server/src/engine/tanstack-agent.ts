@@ -174,6 +174,14 @@ async function* runEvents(
     prompt: string;
     shouldContinue?: () => boolean;
     stepLimitNote?: string;
+    gateway?: (
+      tool: string,
+      args: unknown,
+    ) => Promise<
+      | { type: "allow" }
+      | { type: "deny"; message: string }
+      | { type: "approve"; response: unknown }
+    >;
   },
 ): AsyncGenerator<BaseEvent> {
   const { messages, systemPrompts } = convertInput(input);
@@ -266,6 +274,21 @@ async function* runEvents(
           }
           if (count > REPEAT_EXEC_LIMIT)
             return `Error: identical call to ${tool.name} repeated ${count} times. Do different work, or finish the task.`;
+          if (options.gateway)
+            return options
+              .gateway(tool.name, args)
+              .then((verdict) =>
+                verdict.type === "allow"
+                  ? tool.execute(args)
+                  : verdict.type === "deny"
+                    ? verdict.message
+                    : verdict.response,
+              )
+              .catch((error) =>
+                Promise.reject(
+                  error instanceof Error ? error : new Error(String(error ?? "gateway failed")),
+                ),
+              );
           return tool.execute(args);
         }),
       );
@@ -514,6 +537,16 @@ export function tanstackAgent(options: {
   shouldContinue?: () => boolean;
   /** Said when the step limit, not the model, ends a run; otherwise the reply just stops. */
   stepLimitNote?: string;
+  /** Action gateway (milestone 2): when set, every mutating tool call is
+   * classified, policy-checked and audited before execution. */
+  gateway?: (
+    tool: string,
+    args: unknown,
+  ) => Promise<
+    | { type: "allow" }
+    | { type: "deny"; message: string }
+    | { type: "approve"; response: unknown }
+  >;
 }) {
   let active: AbortController | undefined;
   return {

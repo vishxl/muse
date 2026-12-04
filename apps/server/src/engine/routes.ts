@@ -6,6 +6,8 @@ import type {
   AgentMemory,
   AgentNotification,
   AgentRecord,
+  AuditRow,
+  PolicyRule,
 } from "../../../../packages/domain/src/agent.ts";
 import { createTaskSchema } from "../../../../packages/domain/src/agent.ts";
 import { AppError } from "../errors.ts";
@@ -38,6 +40,17 @@ const agentPatchSchema = z
     avatar: z.enum(["sky", "sand", "lilac"]).nullable().optional(),
     status: z.enum(["active", "paused"]).optional(),
   });
+const policyInputSchema = z.object({
+  match: z.object({
+    tool: z.string().min(1).max(200).optional(),
+    toolPattern: z.string().min(1).max(200).optional(),
+    kinds: z.array(z.enum(["read_only", "destructive", "normal"])).max(3).optional(),
+    agentId: z.string().min(1).max(80).optional(),
+    pageHostPattern: z.string().min(1).max(500).optional(),
+  }),
+  effect: z.enum(["allow", "deny", "approve"]),
+  note: z.string().max(500).optional(),
+});
 const goalPatchSchema = z.object({
   status: z.enum(["active", "paused", "completed"]).optional(),
   milestones: z
@@ -250,6 +263,30 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
     if (!paused) throw new AppError("Agent changed elsewhere; refresh and try again", 409);
     return c.json({ ok: true });
   });
+  // ---- Policy rules (integration milestone 2) ----
+  app.get("/policies", async (c) =>
+    c.json(await service.db.list<PolicyRule>(c.get("owner"), "policies")),
+  );
+  app.post("/policies", async (c) => {
+    const body = policyInputSchema.parse(await c.req.json());
+    const rule: PolicyRule = {
+      id: randomUUID(),
+      enabled: true,
+      match: body.match,
+      effect: body.effect,
+      ...(body.note ? { note: body.note } : {}),
+      createdAt: new Date().toISOString(),
+    };
+    return c.json(await service.db.put(c.get("owner"), "policies", rule), 201);
+  });
+  app.delete("/policies/:id", async (c) => {
+    if (!(await service.db.take(c.get("owner"), "policies", c.req.param("id"))))
+      throw new AppError("Policy not found", 404);
+    return c.json({ ok: true });
+  });
+  app.get("/audit", async (c) =>
+    c.json(await service.db.list<AuditRow>(c.get("owner"), "audit")),
+  );
   app.get("/notifications", async (c) =>
     c.json(await service.db.list<AgentNotification>(c.get("owner"), "notifications")),
   );

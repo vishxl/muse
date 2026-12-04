@@ -1,5 +1,5 @@
 import "./config.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -43,6 +43,11 @@ export async function createApp(
       workspace.execute(owner, input, connectionId, targetVersion),
     prepare: (owner, input, connectionId) => workspace.prepare(owner, input, connectionId),
     connected: (owner) => workspace.connected(owner),
+    // Gateway-parked tool calls (milestone 2): approval records the permission;
+    // the agent's next identical tool call passes the gateway via the succeeded
+    // proposal — no second approval, and changed args start a fresh review.
+    executeGatewayTool: async (owner, tool, args) =>
+      `Approved: ${tool} (${createHash("sha256").update(JSON.stringify(args ?? null)).digest("hex").slice(0, 12)}) — the agent can run it now.`,
     // The managed (Composio) path is a valid connection identity too.
     connection: async (owner) => {
       const native = await workspace.connection(owner);
