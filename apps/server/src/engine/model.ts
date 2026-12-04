@@ -801,7 +801,7 @@ export async function executeModelTask(
   }
   return {
     status: "needs_attention",
-    attention: { reason: "stalled", summary: text || task.prompt.slice(0, 400) },
+    attention: { reason: "stalled", summary: (text || task.prompt).slice(0, 400) },
     question: NUDGE_QUESTION,
     state: { ...task.state, lastUpdate: text },
   };

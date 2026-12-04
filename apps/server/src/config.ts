@@ -202,6 +202,7 @@ export function readConfig(): Config {
     ),
     maxAutoContinues: Math.max(0, Number(process.env.MAX_AUTO_CONTINUES ?? 3) || 0),
     maxCompletionNudges: Math.max(0, Number(process.env.MAX_COMPLETION_NUDGES ?? 2) || 0),
+    maxChatContinues: Math.max(0, Number(process.env.MAX_CHAT_CONTINUES ?? 3) || 0),
     maxTaskRecoveries: Math.max(0, Number(process.env.MAX_TASK_RECOVERIES ?? 6) || 0),
     maxBrowserSessions: Math.max(1, Number(process.env.MAX_BROWSER_SESSIONS ?? 3) || 3),
     browserIdleTtlMs: Math.max(1000, Number(process.env.BROWSER_IDLE_TTL_MS ?? 180_000) || 180_000),

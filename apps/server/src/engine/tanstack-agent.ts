@@ -68,6 +68,14 @@ export function unknownProvider(
   );
 }
 
+/** Chat history budget. Resumed/background chains replay the whole stored
+ * thread; with months of 30-128KB tool/page dumps that request reached 1.33M
+ * tokens, the provider 400'd it forever and the thread was bricked (chat
+ * retries re-sending the same oversized request). Cap each stored message and
+ * the total replayed text so every request fits the provider window. */
+const MAX_MESSAGE_CHARS = 24_000;
+const MAX_HISTORY_CHARS = 400_000;
+
 /** Mirrors convertInputToTanStackAI in the former runtime (minus state tools). */
 function convertInput(input: RunInput): { messages: AgUiMessage[]; systemPrompts: string[] } {
   const chatRoles = new Set(["user", "assistant", "tool"]);
@@ -88,6 +96,18 @@ function convertInput(input: RunInput): { messages: AgUiMessage[]; systemPrompts
         m.role !== "tool" ||
         (typeof m.toolCallId === "string" && m.toolCallId && knownCalls.has(m.toolCallId)),
     )
+    // glm/openrouter stall or return empty completions when the history
+    // carries empty-content assistant turns (observed all through the v3
+    // eval: stored assistant messages with null content — reasoning-only
+    // turns — and every later request replaying them; the stream then stops
+    // emitting and the run wedges). Drop empty text-only assistant turns and
+    // give tool results an explicit placeholder instead of nothing.
+    .filter((m) => !(m.role === "assistant" && !m.toolCalls && !String(m.content ?? "").trim()))
+    .map((m) =>
+      m.role === "tool" && !String(m.content ?? "").trim()
+        ? { ...m, content: "(empty tool result)" }
+        : m,
+    )
     .map((m): AgUiMessage => {
       const msg = {
         id: m.id,
@@ -105,6 +125,41 @@ function convertInput(input: RunInput): { messages: AgUiMessage[]; systemPrompts
   const systemPrompts = (input.messages as AgUiMessage[])
     .filter((m) => m.role === "system" || m.role === "developer")
     .map((m) => (typeof m.content === "string" ? m.content : ""));
+  // Budget the replayed history: truncate oversized single messages (page/tool
+  // dumps), then drop the oldest messages until the total fits. Dropping a
+  // message whose neighbor holds its tool result would orphan either side —
+  // orphaned tool results are already filtered above; dangling assistant
+  // tool_calls (result dropped) are stripped here so the provider never sees
+  // an unanswered tool_call.
+  for (const m of messages) {
+    const c = m.content;
+    if (typeof c === "string" && c.length > MAX_MESSAGE_CHARS)
+      m.content = `${c.slice(0, MAX_MESSAGE_CHARS)}\n[truncated, ${c.length - MAX_MESSAGE_CHARS} chars omitted]`;
+  }
+  let total = messages.reduce((n, m) => n + (m.content?.length ?? 0), 0);
+  let dropped = 0;
+  while (total > MAX_HISTORY_CHARS && messages.length > 1) {
+    const oldest = messages[0];
+    if (!oldest) break;
+    total -= oldest.content?.length ?? 0;
+    messages.shift();
+    dropped++;
+  }
+  if (dropped) {
+    const present = new Set<string>();
+    for (const m of messages)
+      if (m.role === "tool" && typeof m.toolCallId === "string") present.add(m.toolCallId);
+    for (const m of messages) {
+      const msg = m as { toolCalls?: { id?: string }[] };
+      if (m.role === "assistant" && Array.isArray(msg.toolCalls))
+        msg.toolCalls = msg.toolCalls.filter((c) => c && present.has(c.id ?? ""));
+    }
+    messages.unshift({
+      id: "history-trimmed",
+      role: "user",
+      content: `[${dropped} earlier message(s) omitted to fit the context budget]`,
+    } as AgUiMessage);
+  }
   return { messages, systemPrompts };
 }
 
@@ -127,8 +182,10 @@ async function* runEvents(
   let system = options.prompt;
   for (const entry of systemPrompts) if (entry) system += `\n${entry}`;
   yield { type: EventType.RUN_STARTED, threadId: input.threadId, runId: input.runId };
-  const controller = new AbortController();
-  const onAbort = () => controller.abort();
+  // One AbortController per chat() attempt (a stalled attempt is aborted and
+  // replaced); the outer signal aborts whichever attempt is current.
+  let currentAttempt: AbortController | undefined;
+  const onAbort = () => currentAttempt?.abort();
   signal.addEventListener("abort", onAbort, { once: true });
   // One message ID per assistant step: text after a tool result starts a new
   // message, like the classic mode (splitTextAtToolCalls). Tool calls attach
@@ -137,6 +194,12 @@ async function* runEvents(
   let afterToolCall = false;
   let steps = 0;
   let phase: "text" | "calling" | "results" = "text";
+  // Silent-finish guard: a model that ends its turn with tool work but no text
+  // (observed on glm: RUN_FINISHED, zero deltas) leaves the user with silence
+  // even though the work happened. The fallback below surfaces the last tool
+  // result when no text was ever produced.
+  let sawText = false;
+  let lastToolText = "";
   // Repeat guard: a model stuck in a degenerate loop (MEM-03 hit 476 identical
   // report_progress calls) burns minutes of wall-clock per fingerprint. Same
   // loop-detection pattern as engine/recovery.ts: sha256(tool+args). The first
@@ -150,24 +213,46 @@ async function* runEvents(
   // NOT enough — the SDK converts the throw into an error tool result and the
   // model keeps calling (observed: 1280 identical list_routines calls).
   let stuckLoop = false;
+  // Computer tools ask the model to regenerate `operationId` on every call;
+  // including it in the fingerprint lets a degenerate retry loop (same command,
+  // fresh operationId) run unbounded — observed as 4-6 identical commands fired
+  // in one burst. Volatile per-call ids are stripped before hashing.
+  const VOLATILE_ARG_KEYS = new Set(["operationId", "opId", "requestId"]);
+  const normalizeArgs = (args: unknown) => {
+    if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+    const copy: Record<string, unknown> = { ...(args as Record<string, unknown>) };
+    for (const key of VOLATILE_ARG_KEYS) delete copy[key];
+    return copy;
+  };
   const repeatKey = (toolName: string, args: unknown) =>
     createHash("sha256")
-      .update(`${toolName}:${JSON.stringify(args ?? null)}`)
+      .update(`${toolName}:${JSON.stringify(normalizeArgs(args) ?? null)}`)
       .digest("hex");
   try {
-    const stream = chat({
-      adapter: adapter(options.model),
-      messages: messages as never,
-      systemPrompts: system ? [system] : [],
-      tools: options.tools.map((tool) =>
+    // The live transcript: converted input plus every assistant/tool turn this
+    // run produces. A stalled model stream (SDK/provider wedge — the run stops
+    // emitting with no error and no socket; v3 eval finding 13) is recovered by
+    // aborting the wedged chat() attempt and restarting it from this
+    // transcript, so work continues instead of hanging the run forever.
+    const history: AgUiMessage[] = messages.map((m) => ({ ...m }));
+    let pendingAssistant: (AgUiMessage & { toolCalls?: { id: string; function: { name: string; arguments: string } }[] }) | null = null;
+    const flushAssistant = () => {
+      if (!pendingAssistant) return;
+      const content = typeof pendingAssistant.content === "string" ? pendingAssistant.content : "";
+      const calls = pendingAssistant.toolCalls ?? [];
+      if (content.trim() || calls.length) history.push(pendingAssistant);
+      pendingAssistant = null;
+    };
+    const buildTools = () =>
+      options.tools.map((tool) =>
         toolDefinition({
           name: tool.name,
           description: tool.description,
           inputSchema: tool.parameters as SchemaInput,
         }).server((args) => {
-          const key = repeatKey(tool.name, args);
-          const count = (callCounts.get(key) ?? 0) + 1;
-          callCounts.set(key, count);
+          const fingerprint = repeatKey(tool.name, args);
+          const count = (callCounts.get(fingerprint) ?? 0) + 1;
+          callCounts.set(fingerprint, count);
           if (count > REPEAT_RUN_LIMIT) {
             stuckLoop = true;
             return `Error: tool ${tool.name} has now been called ${count} times with identical ` +
@@ -177,91 +262,182 @@ async function* runEvents(
             return `Error: identical call to ${tool.name} repeated ${count} times. Do different work, or finish the task.`;
           return tool.execute(args);
         }),
-      ),
-      agentLoopStrategy: (state) =>
-        maxIterations(options.maxSteps)(state) &&
-        (options.shouldContinue?.() ?? true) &&
-        !stuckLoop,
-      abortController: controller,
-      threadId: input.threadId,
-      runId: input.runId,
-    });
-    for await (const chunk of stream) {
+      );
+    const INACTIVITY_MS = 120_000;
+    const MAX_STALL_RECOVERIES = 3;
+    let recoveries = 0;
+    let attempts = 0;
+    while (true) {
       if (signal.aborted) return;
-      switch (chunk.type) {
-        case EventType.TEXT_MESSAGE_START:
-        case EventType.TEXT_MESSAGE_END:
-          // The engine brackets its own messages; the CHUNK stream below is the
-          // source of truth, and the client transforms CHUNKs into brackets.
+      attempts++;
+      const attemptController = new AbortController();
+      currentAttempt = attemptController;
+      const stream = chat({
+        adapter: adapter(options.model),
+        messages: history as never,
+        systemPrompts: system ? [system] : [],
+        tools: buildTools(),
+        agentLoopStrategy: (state) =>
+          maxIterations(options.maxSteps)(state) &&
+          (options.shouldContinue?.() ?? true) &&
+          !stuckLoop,
+        abortController: attemptController,
+        threadId: input.threadId,
+        runId: input.runId,
+      });
+      const iterator = stream[Symbol.asyncIterator]();
+      let stalled = false;
+      while (true) {
+        if (signal.aborted) return;
+        const next = (await Promise.race([
+          iterator.next(),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), INACTIVITY_MS)),
+        ])) as { done?: boolean; value?: unknown } | null;
+        if (next === null) {
+          // Stall: park this attempt and rebuild from the transcript.
+          stalled = true;
+          attemptController.abort();
+          void iterator.return?.().catch(() => {});
+          flushAssistant();
+          recoveries++;
           break;
-        case EventType.TEXT_MESSAGE_CONTENT:
-          if (!messageId || afterToolCall) messageId = chunk.messageId;
-          afterToolCall = false;
-          phase = "text";
-          yield {
-            type: EventType.TEXT_MESSAGE_CHUNK,
-            messageId,
-            role: "assistant",
-            delta: chunk.delta,
-          };
-          break;
-        case EventType.TOOL_CALL_START:
-          // Parallel calls of one model step arrive together; results end the step.
-          if (phase !== "calling") steps++;
-          phase = "calling";
-          yield {
-            type: EventType.TOOL_CALL_START,
-            toolCallId: chunk.toolCallId,
-            toolCallName: chunk.toolCallName,
-            ...(messageId ? { parentMessageId: messageId } : {}),
-          };
-          break;
-        case EventType.TOOL_CALL_ARGS:
-          yield {
-            type: EventType.TOOL_CALL_ARGS,
-            toolCallId: chunk.toolCallId,
-            delta: chunk.delta,
-          };
-          break;
-        case EventType.TOOL_CALL_END:
-          yield { type: EventType.TOOL_CALL_END, toolCallId: chunk.toolCallId };
-          break;
-        case EventType.TOOL_CALL_RESULT:
-          phase = "results";
-          afterToolCall = true;
-          yield textOnlyToolResult({
-            type: EventType.TOOL_CALL_RESULT,
-            messageId: chunk.messageId,
-            toolCallId: chunk.toolCallId,
-            role: "tool",
-            content: chunk.content,
-          } as BaseEvent);
-          break;
-        case EventType.RUN_ERROR:
-          yield { type: EventType.RUN_ERROR, message: chunk.message };
-          return;
-        case EventType.RUN_FINISHED:
-          // The loop owns the lifecycle terminal event. When the step limit, not
-          // the model, ends a run, the note comes before the final event.
-          if (options.stepLimitNote && phase === "results" && steps >= options.maxSteps)
+        }
+        if (next.done) break;
+        const chunk = next.value as {
+          type: EventType;
+          messageId?: string;
+          delta?: string;
+          toolCallId?: string;
+          toolCallName?: string;
+          content?: string;
+          message?: string;
+        };
+        switch (chunk.type) {
+          case EventType.TEXT_MESSAGE_START:
+          case EventType.TEXT_MESSAGE_END:
+            // The engine brackets its own messages; the CHUNK stream below is the
+            // source of truth, and the client transforms CHUNKs into brackets.
+            break;
+          case EventType.TEXT_MESSAGE_CONTENT:
+            if (!messageId || afterToolCall) messageId = chunk.messageId;
+            afterToolCall = false;
+            phase = "text";
+            if (chunk.delta?.trim()) sawText = true;
+            if (!pendingAssistant)
+              pendingAssistant = { id: messageId ?? randomUUID(), role: "assistant", content: "" };
+            pendingAssistant.content = (pendingAssistant.content ?? "") + (chunk.delta ?? "");
             yield {
               type: EventType.TEXT_MESSAGE_CHUNK,
-              messageId: randomUUID(),
+              messageId,
               role: "assistant",
-              delta: options.stepLimitNote,
+              delta: chunk.delta,
             };
-          break;
-        default:
-          // STEP_*, STATE_*, REASONING_*, MESSAGES_SNAPSHOT, CUSTOM, RAW: not
-          // consumed by this app (no state sync, no reasoning UI).
-          break;
+            break;
+          case EventType.TOOL_CALL_START:
+            // Parallel calls of one model step arrive together; results end the step.
+            if (phase !== "calling") steps++;
+            phase = "calling";
+            flushAssistant();
+            if (!pendingAssistant)
+              pendingAssistant = { id: randomUUID(), role: "assistant", content: "", toolCalls: [] };
+            if (chunk.toolCallId)
+              pendingAssistant.toolCalls?.push({
+                id: chunk.toolCallId,
+                function: { name: chunk.toolCallName ?? "", arguments: "" },
+              });
+            yield {
+              type: EventType.TOOL_CALL_START,
+              toolCallId: chunk.toolCallId,
+              toolCallName: chunk.toolCallName,
+              ...(messageId ? { parentMessageId: messageId } : {}),
+            };
+            break;
+          case EventType.TOOL_CALL_ARGS:
+            if (chunk.toolCallId && pendingAssistant?.toolCalls) {
+              const call = pendingAssistant.toolCalls.find((c) => c.id === chunk.toolCallId);
+              if (call) call.function.arguments += chunk.delta ?? "";
+            }
+            yield {
+              type: EventType.TOOL_CALL_ARGS,
+              toolCallId: chunk.toolCallId,
+              delta: chunk.delta,
+            };
+            break;
+          case EventType.TOOL_CALL_END:
+            yield { type: EventType.TOOL_CALL_END, toolCallId: chunk.toolCallId };
+            break;
+          case EventType.TOOL_CALL_RESULT:
+            phase = "results";
+            afterToolCall = true;
+            if (typeof chunk.content === "string") lastToolText = chunk.content;
+            flushAssistant();
+            if (chunk.toolCallId) {
+              const resultEvent = textOnlyToolResult({
+                type: EventType.TOOL_CALL_RESULT,
+                messageId: chunk.messageId,
+                toolCallId: chunk.toolCallId,
+                role: "tool",
+                content: chunk.content,
+              } as BaseEvent);
+              history.push({
+                id: chunk.toolCallId,
+                role: "tool",
+                content: typeof resultEvent.content === "string" ? resultEvent.content : "",
+                toolCallId: chunk.toolCallId,
+              } as AgUiMessage);
+              yield resultEvent;
+            }
+            break;
+          case EventType.RUN_ERROR:
+            yield { type: EventType.RUN_ERROR, message: chunk.message };
+            return;
+          case EventType.RUN_FINISHED:
+            // The loop owns the lifecycle terminal event. When the step limit, not
+            // the model, ends a run, the note comes before the final event.
+            if (options.stepLimitNote && phase === "results" && steps >= options.maxSteps)
+              yield {
+                type: EventType.TEXT_MESSAGE_CHUNK,
+                messageId: randomUUID(),
+                role: "assistant",
+                delta: options.stepLimitNote,
+              };
+            break;
+          default:
+            // STEP_*, STATE_*, REASONING_*, MESSAGES_SNAPSHOT, CUSTOM, RAW: not
+            // consumed by this app (no state sync, no reasoning UI).
+            break;
+        }
+      }
+      if (!stalled) break;
+      // A stalled attempt's open tool promises may still be running; give the
+      // model a fresh loop from the transcript instead of failing the run.
+      if (recoveries > MAX_STALL_RECOVERIES) {
+        yield {
+          type: EventType.RUN_ERROR,
+          message:
+            "The model stream stopped responding repeatedly (no events for 2 minutes, " +
+            `${recoveries} times); the run was aborted to avoid hanging. Say “continue” to resume.`,
+        } as BaseEvent;
+        return;
       }
     }
   } finally {
+    currentAttempt = undefined;
     signal.removeEventListener("abort", onAbort);
   }
-  if (!signal.aborted)
+  if (!signal.aborted) {
+    if (!sawText && lastToolText.trim())
+      yield {
+        type: EventType.TEXT_MESSAGE_CHUNK,
+        messageId: randomUUID(),
+        role: "assistant",
+        delta:
+          "(The model ended without a reply. Last tool result: " +
+          lastToolText.trim().slice(0, 400) +
+          ")",
+      } as BaseEvent;
     yield { type: EventType.RUN_FINISHED, threadId: input.threadId, runId: input.runId };
+  }
 }
 
 /**

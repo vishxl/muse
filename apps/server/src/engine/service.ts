@@ -1349,29 +1349,46 @@ export class AgentService {
     // delegated task did even when it ran entirely on the worker.
     const binding = await this.db.get<{ threadId: string }>(owner, "task-threads", task.id);
     if (binding?.threadId) {
-      const outcomeText =
-        task.status === "succeeded"
-          ? `Task "${task.title}" finished. Result: ${task.result ?? "completed"}`
-          : task.status === "needs_attention"
-            ? `Task "${task.title}" needs attention: ${task.attention?.summary || task.error || task.title}`
-            : `Task "${task.title}" is ${task.status}.`;
-      const messageId = randomUUID();
-      const events = [
-        { type: EventType.TEXT_MESSAGE_START, messageId, role: "user" },
-        {
-          type: EventType.TEXT_MESSAGE_CONTENT,
-          messageId,
-          delta: `[Delegated task update · ${task.status}] ${outcomeText}`,
-        },
-        { type: EventType.TEXT_MESSAGE_END, messageId },
-      ];
-      // append (not a raw put): the thread-events record id IS the thread id and
-      // append extends its existing event array — a raw put would overwrite the
-      // whole transcript.
-      const { NativeThreadStore } = await import("../threads.ts");
-      await new NativeThreadStore(this.db)
-        .append(owner, binding.threadId, events as never)
-        .catch((error) => backgroundFailure("task outcome → thread", error));
+      // Delivery fence: publishOutcome is called once per settle by the worker
+      // AND re-run by maintenance for every task each minute, so its effect
+      // must be exactly-once per settle regardless of the caller. attempts
+      // identifies the run that settled; a retry that parks again gets a new
+      // attempts and publishes again. (Without this, maintenance re-appended
+      // every parked task's outcome to its chat thread each minute — thousands
+      // of duplicate "[Delegated task update]" messages. The notify calls
+      // above are already fenced via insertIfAbsent keys; this sink was the
+      // one unfenced effect.)
+      const posted = await this.db.insertIfAbsent(owner, "outcome-posts", {
+        id: hash(`outcome:${task.id}:${task.attempts}:${task.status}`),
+        taskId: task.id,
+        status: task.status,
+        createdAt: date(),
+      });
+      if (posted) {
+        const outcomeText =
+          task.status === "succeeded"
+            ? `Task "${task.title}" finished. Result: ${task.result ?? "completed"}`
+            : task.status === "needs_attention"
+              ? `Task "${task.title}" needs attention: ${task.attention?.summary || task.error || task.title}`
+              : `Task "${task.title}" is ${task.status}.`;
+        const messageId = randomUUID();
+        const events = [
+          { type: EventType.TEXT_MESSAGE_START, messageId, role: "user" },
+          {
+            type: EventType.TEXT_MESSAGE_CONTENT,
+            messageId,
+            delta: `[Delegated task update · ${task.status}] ${outcomeText}`,
+          },
+          { type: EventType.TEXT_MESSAGE_END, messageId },
+        ];
+        // append (not a raw put): the thread-events record id IS the thread id
+        // and append extends its existing event array — a raw put would
+        // overwrite the whole transcript.
+        const { NativeThreadStore } = await import("../threads.ts");
+        await new NativeThreadStore(this.db)
+          .append(owner, binding.threadId, events as never)
+          .catch((error) => backgroundFailure("task outcome → thread", error));
+      }
     }
     const notice = z
       .object({ title: z.string(), body: z.string(), key: z.string() })

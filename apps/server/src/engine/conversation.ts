@@ -501,11 +501,19 @@ export class ConversationAgent extends AbstractAgent {
                     sessionId: takeover.sessionId,
                     reason,
                   };
-                  if (this.leaseId)
-                    await saveChatRunFenced(this.service.db, this.owner, state, this.leaseId).catch(
-                      () => null,
-                    );
-                  else await saveChatRun(this.service.db, this.owner, state);
+                  // The parking write must never wedge the tool loop: a
+                  // hung/unresolvable save leaves chat() awaiting this tool
+                  // forever (observed: the run stalls with no model request
+                  // and no error). Bound it; the release route or the user's
+                  // next message resumes the run even if the parking is
+                  // lost.
+                  const parking = this.leaseId
+                    ? saveChatRunFenced(this.service.db, this.owner, state, this.leaseId)
+                    : saveChatRun(this.service.db, this.owner, state);
+                  await Promise.race([
+                    parking.catch(() => null),
+                    new Promise((resolve) => setTimeout(resolve, 5_000)),
+                  ]);
                   return {
                     handedOff: true,
                     threadId: input.threadId,

@@ -339,7 +339,15 @@ export class BrowserService {
     await this.serial(id, async () => {
       signal?.throwIfAborted();
       await this.get(owner, id);
-      await this.input(owner, id, action);
+      // Input the action inline — NOT via this.input(): it wraps the same
+      // per-session serial queue, and nesting a serial op inside another serial
+      // op deadlocks the queue (the inner waits behind the outer, the outer
+      // waits for the inner) — every chat browser_type/click/press hung forever.
+      await this.save(
+        owner,
+        await (await this.request(`/sessions/${encodeURIComponent(id)}/input`, action)).json(),
+        id,
+      );
     });
     const page = await this.readOwned(owner, id, signal);
     return {
