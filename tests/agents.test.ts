@@ -79,5 +79,6 @@ test("agents CRUD: create, list, patch, pause; default protected", async () => {
   await read("/agents/researcher", undefined, 200, "DELETE");
   const list2 = await read<AgentRecord[]>("/agents");
   const researcher = list2.find((a) => a.id === "researcher");
+  assert.ok(researcher, "researcher should still exist after soft delete");
   assert.equal(researcher.status, "paused");
 });

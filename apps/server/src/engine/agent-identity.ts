@@ -1,5 +1,11 @@
+import { createHash } from "node:crypto";
 import type { Store } from "../db.ts";
 import type { AgentIdentity, AgentRecord } from "../../../../packages/domain/src/agent.ts";
+
+/** Stable digest of a tool call (name + args) — used for gateway idempotency. */
+export function argsKey(tool: string, args: unknown): string {
+  return createHash("sha256").update(`${tool}:${JSON.stringify(args ?? null)}`).digest("hex");
+}
 
 export interface ResolvedAgent {
   /** The singleton identity (name/tone) — same value as before for `default`. */
