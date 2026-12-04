@@ -18,6 +18,7 @@ import {
   useState,
 } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { useAgentWorkspace } from "./agent-workspace";
 import { RestThreadListClient, type ThreadSummary } from "./api";
 import { Button, colors, ErrorNotice, Field, LinkRow, Sheet, s } from "./ui";
 import { useWorkspace } from "./workspace";
@@ -299,6 +300,7 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
                   {editing === thread.id && (
                     <Field label="Conversation name" value={name} onChangeText={setName} />
                   )}
+                  {editing === thread.id && <AgentPicker threadId={thread.id} />}
                   <View style={[s.row, { gap: 8 }]}>
                     <Button
                       small
@@ -380,5 +382,38 @@ export function ThreadsSheet({ onClose }: { onClose: () => void }) {
         </Button>
       </View>
     </Sheet>
+  );
+}
+
+/** Registry agent picker for one thread (milestone 1 follow-up): shown in the
+ * ThreadsSheet beside rename. Writes via PATCH /api/threads/:id; null = default. */
+function AgentPicker({ threadId }: { threadId: string }) {
+  const { data } = useAgentWorkspace();
+  const { api } = useWorkspace();
+  const [busy, setBusy] = useState(false);
+  const agents = data?.agents ?? [];
+  return (
+    <View style={{ gap: 8 }}>
+      {agents.map((agent) => (
+        <Button
+          key={agent.id}
+          small
+          disabled={busy}
+          onPress={() => {
+            setBusy(true);
+            api
+              .request(
+                `/api/threads/${threadId}`,
+                { agentId: agent.id === "default" ? null : agent.id },
+                "PATCH",
+              )
+              .then(() => setBusy(false))
+              .catch(() => {});
+          }}
+        >
+          {agent.name}
+        </Button>
+      ))}
+    </View>
   );
 }

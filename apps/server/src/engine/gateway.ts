@@ -90,6 +90,17 @@ export async function gatewayRun(
   pageHost?: string,
 ): Promise<GatewayResult> {
   const kind = classifyTool(tool);
+  // Tool grants (M1): an agent with a non-empty grant list may only use the
+  // tools it is granted. Enforced here, where all calls route — no per-site checks.
+  if (deps.agentId && deps.agentId !== "default") {
+    const agent = await deps.db.get<{ toolGrants?: string[] }>(deps.owner, "agents", deps.agentId);
+    if (agent?.toolGrants?.length && !agent.toolGrants.includes(tool)) {
+      return {
+        type: "deny",
+        message: `Error: ${tool} is not among this agent's granted tools. Do not retry it in this run.`,
+      };
+    }
+  }
   const rules = await deps.db.list<PolicyRule>(deps.owner, "policies");
   const verdict = evaluatePolicy(rules, { tool, kind, agentId: deps.agentId, pageHost });
   const keyId = createHash("sha256")
