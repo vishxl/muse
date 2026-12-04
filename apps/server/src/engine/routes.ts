@@ -300,6 +300,7 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
       .object({
         action: z.enum(["publish", "dismiss"]),
         instructions: z.string().max(12000).optional(),
+        assignedAgents: z.array(z.string().min(1).max(80)).max(20).optional(),
       })
       .parse(await c.req.json());
     const owner = c.get("owner");
@@ -331,7 +332,36 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
       { status: "published" },
     );
     if (!published) throw new AppError("Skill candidate changed; refresh and try again", 409);
-    return c.json(await publishSkill(service.db, owner, candidate, body.instructions));
+    return c.json(
+      await publishSkill(service.db, owner, candidate, body.instructions, body.assignedAgents),
+    );
+  });
+  // Skill management: assign to agents, or remove a published skill.
+  app.patch("/skills/:id", async (c) => {
+    const body = z
+      .object({ assignedAgents: z.array(z.string().min(1).max(80)).max(20).optional() })
+      .parse(await c.req.json());
+    const owner = c.get("owner");
+    const skill = await service.db.get<Skill>(owner, "skills", c.req.param("id"));
+    if (!skill) throw new AppError("Skill not found", 404);
+    const updated = await service.db.compareAndSwap<Skill>(
+      owner,
+      "skills",
+      skill.id,
+      { assignedAgents: skill.assignedAgents },
+      {
+        ...skill,
+        ...(body.assignedAgents ? { assignedAgents: body.assignedAgents } : {}),
+        version: skill.version + 1,
+      },
+    );
+    if (!updated) throw new AppError("Skill changed elsewhere; refresh and try again", 409);
+    return c.json(updated);
+  });
+  app.delete("/skills/:id", async (c) => {
+    if (!(await service.db.take(c.get("owner"), "skills", c.req.param("id"))))
+      throw new AppError("Skill not found", 404);
+    return c.json({ ok: true });
   });
   app.get("/notifications", async (c) =>
     c.json(await service.db.list<AgentNotification>(c.get("owner"), "notifications")),

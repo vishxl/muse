@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { PolicyRule } from "../../../packages/domain/src/agent.ts";
 import {
   type ActionProposal,
   type CalendarEvent,
@@ -108,6 +109,8 @@ export class ActionService {
     id: string,
     hash: string,
     decision: "approve" | "deny",
+    /** Gateway proposals only: "always" also records a tool-level allow rule. */
+    scope?: "once" | "always",
   ): Promise<ActionProposal> {
     const proposal = await this.db.get<ActionProposal>(owner, "actions", id);
     if (!proposal) throw new AppError("Action not found", 404);
@@ -164,6 +167,20 @@ export class ActionService {
       if (!current) throw new AppError("Action not found", 404);
       return current;
     }
+    // Audit the decision itself (milestone 2): the gateway audits tool calls;
+    // email/calendar decisions get their row here, raw data still excluded.
+    await this.db
+      .put(owner, "audit", {
+        id: createHash("sha256").update(`${id}:${decision}`).digest("hex"),
+        date: new Date(this.now()).toISOString(),
+        ...(claimed.taskId ? { taskId: claimed.taskId } : {}),
+        tool: claimed.kind,
+        kind: claimed.kind === "gateway.tool" ? ("normal" as const) : ("destructive" as const),
+        argsDigest: createHash("sha256").update(JSON.stringify(claimed.data ?? null)).digest("hex"),
+        verdict: decision === "deny" ? "deny" : "approve",
+        source: "action-service",
+      })
+      .catch(() => {});
     await this.record(
       owner,
       claimed,
@@ -198,6 +215,24 @@ export class ActionService {
           gatewayData.args,
         );
         finished = { ...claimed, status: "succeeded", result };
+        // "Always allow": record a tool-level allow policy so future calls to
+        // this tool skip the approval park. The rule is user-visible and
+        // deletable via the policies routes.
+        if (scope === "always") {
+          const existing = await this.db.list<PolicyRule>(owner, "policies");
+          const already = existing.some(
+            (rule) => rule.enabled && rule.effect === "allow" && rule.match.tool === gatewayData.tool,
+          );
+          if (!already)
+            await this.db.put(owner, "policies", {
+              id: randomUUID(),
+              enabled: true,
+              match: { tool: gatewayData.tool },
+              effect: "allow",
+              note: "Allowed from an approval (always allow this tool)",
+              createdAt: new Date(this.now()).toISOString(),
+            });
+        }
       } else {
         const input = proposalSchema.parse({ kind: claimed.kind, data: claimed.data });
         const result = await this.options.execute(

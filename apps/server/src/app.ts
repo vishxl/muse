@@ -201,10 +201,21 @@ export async function createApp(
   });
   app.post("/api/actions/:id/decide", async (c) => {
     const body = z
-      .object({ hash: z.string(), decision: z.enum(["approve", "deny"]) })
+      .object({
+        hash: z.string(),
+        decision: z.enum(["approve", "deny"]),
+        // Gateway proposals: "always" records a tool-level allow policy.
+        scope: z.enum(["once", "always"]).optional(),
+      })
       .parse(await c.req.json());
     return c.json(
-      await actions.decide(c.get("owner"), c.req.param("id"), body.hash, body.decision),
+      await actions.decide(
+        c.get("owner"),
+        c.req.param("id"),
+        body.hash,
+        body.decision,
+        body.scope,
+      ),
     );
   });
   app.get("/api/drafts", async (c) => c.json(await db.list(c.get("owner"), "drafts")));

@@ -89,12 +89,14 @@ export async function captureSkillCandidate(
   return candidate;
 }
 
-/** Publish a candidate (optionally with user-edited instructions) as a skill. */
+/** Publish a candidate (optionally with user-edited instructions and agent
+ * assignment) as a skill. */
 export async function publishSkill(
   db: Store,
   owner: string,
   candidate: SkillCandidate,
   instructions?: string,
+  assignedAgents?: string[],
 ): Promise<Skill> {
   const skill: Skill = {
     id: candidate.slug,
@@ -102,7 +104,7 @@ export async function publishSkill(
     summary: candidate.summary,
     instructions: instructions ?? candidate.instructions,
     tools: candidate.tools,
-    assignedAgents: candidate.assignedAgents,
+    assignedAgents: assignedAgents ?? candidate.assignedAgents,
     status: "published",
     version: 1,
     createdAt: new Date().toISOString(),

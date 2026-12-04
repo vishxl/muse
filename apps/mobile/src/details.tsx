@@ -549,13 +549,14 @@ function ReviewDetail({ initial }: { initial: ActionProposal }) {
     local.status !== initial.status ? local : w.actions.find((a) => a.id === initial.id) || local;
   const d = action.data;
   const pending = action.status === "awaiting_review";
-  async function decide(decision: "approve" | "deny") {
+  async function decide(decision: "approve" | "deny", scope?: "always") {
     setBusy(true);
     setError("");
     try {
       const result = await api.request<ActionProposal>(`/api/actions/${action.id}/decide`, {
         decision,
         hash: action.hash,
+        ...(scope ? { scope } : {}),
       });
       setLocal(result);
       await refresh();
@@ -713,6 +714,11 @@ function ReviewDetail({ initial }: { initial: ActionProposal }) {
             {action.kind !== "calendar.delete" && (
               <Button icon={Edit3} disabled={busy} onPress={() => void edit()}>
                 Edit details
+              </Button>
+            )}
+            {action.kind === "gateway.tool" && (
+              <Button icon={Check} busy={busy} onPress={() => void decide("approve", "always")}>
+                Always allow
               </Button>
             )}
             <Button icon={X} disabled={busy} onPress={() => void decide("deny")}>
