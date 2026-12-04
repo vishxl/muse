@@ -141,6 +141,27 @@ export interface AgentIdentity {
   avatar?: "sky" | "sand" | "lilac";
   showChatUpdates?: boolean;
 }
+/** A named agent in the registry (integration milestone 1). `id: "default"` is
+ * a lazily-seeded shell with no systemPrompt: prompt assembly falls through to
+ * the built-in literals, so behavior is unchanged until a custom agent exists.
+ * `remote-agui` is a reserved type field only; harness plumbing is P1. */
+export interface AgentRecord {
+  id: string;
+  name: string;
+  title?: string;
+  roleDescription?: string;
+  /** Absent on `default` — callers use the built-in prompt literals. */
+  systemPrompt?: string;
+  tone: AgentIdentity["tone"];
+  avatar?: AgentIdentity["avatar"];
+  type: "native" | "remote-agui";
+  status: "active" | "paused";
+  /** Tool names this agent may use; empty/absent = unrestricted (M2 consumes). */
+  toolGrants?: string[];
+  configVersion: number;
+  createdAt: string;
+  updatedAt: string;
+}
 export interface AgentWorkspace {
   tasks: AgentTask[];
   goals: Goal[];
@@ -151,6 +172,8 @@ export interface AgentWorkspace {
   artifacts: AgentArtifact[];
   notifications: AgentNotification[];
   identity: AgentIdentity;
+  /** Registry agents (milestone 1), including the `default` shell. */
+  agents?: AgentRecord[];
   worker: { running: boolean; lastTickAt?: string };
 }
 /** A proactive watch over a source (see the observe-mode pipeline). Pause/resume
@@ -173,6 +196,7 @@ export const createTaskSchema = z.object({
   goalId: z.string().optional(),
   milestoneId: z.string().min(1).max(200).optional(),
   input: z.record(z.string(), z.unknown()).default({}),
+  agentId: z.string().min(1).max(80).optional(),
 });
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 export const monitorInputSchema = z

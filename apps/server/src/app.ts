@@ -244,11 +244,17 @@ export async function createApp(
   });
   app.patch("/api/threads/:id", async (c) => {
     const body = z
-      .object({ name: z.string().optional(), archived: z.boolean().optional() })
+      .object({
+        name: z.string().optional(),
+        archived: z.boolean().optional(),
+        agentId: z.string().min(1).max(80).nullable().optional(),
+      })
       .parse(await c.req.json());
     if (body.name !== undefined) await threads.rename(c.get("owner"), c.req.param("id"), body.name);
     if (body.archived !== undefined)
       await threads.setArchived(c.get("owner"), c.req.param("id"), body.archived);
+    if (body.agentId !== undefined)
+      await threads.setAgent(c.get("owner"), c.req.param("id"), body.agentId);
     return c.json({ ok: true });
   });
   app.post("/api/threads/:id/archive", async (c) => {

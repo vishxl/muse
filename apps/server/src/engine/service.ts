@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   type AgentArtifact,
   type AgentIdentity,
+  type AgentRecord,
   type AgentMemory,
   type AgentNotification,
   type AgentTask,
@@ -271,7 +272,7 @@ export class AgentService {
   }
   async snapshot(owner: string): Promise<AgentWorkspace> {
     await this.ensure(owner);
-    const [tasks, goals, monitors, watches, ideas, memories, artifacts, notifications, identity] =
+    const [tasks, goals, monitors, watches, ideas, memories, artifacts, notifications, identity, agents] =
       await Promise.all([
         this.db.list<AgentTask>(owner, "tasks"),
         this.db.list<Goal>(owner, "goals"),
@@ -282,6 +283,7 @@ export class AgentService {
         this.db.list<AgentArtifact>(owner, "agent-artifacts"),
         this.db.list<AgentNotification>(owner, "notifications"),
         this.db.get<AgentIdentity>(owner, "agent-settings", "identity"),
+        this.db.list<AgentRecord>(owner, "agents"),
       ]);
     const heartbeat = await this.db.get<{ lastTickAt: string }>("system", "worker-status", "tasks");
     return {
@@ -294,6 +296,7 @@ export class AgentService {
       artifacts,
       notifications,
       identity: identity ?? { name: "OpenMuse", tone: "warm" },
+      agents,
       worker: {
         running:
           this.worker.running ||
@@ -370,6 +373,7 @@ export class AgentService {
       input: input.input,
       state: {
         connectionId: (await this.workspace.sourceConnectionId(owner)) ?? null,
+        ...(input.agentId ? { agentId: input.agentId } : {}),
         ...(held && input.kind === "monitor" ? { initializingMonitor: true } : {}),
       },
       createdAt: date(),
@@ -1029,7 +1033,7 @@ export class AgentService {
   async createSubtasks(
     owner: string,
     parent: AgentTask,
-    specs: { title: string; prompt: string }[],
+    specs: { title: string; prompt: string; agentId?: string }[],
   ) {
     if ((this.config.agentMaxParallel ?? 3) < 2)
       throw new AppError("Sub-agents need AGENT_MAX_PARALLEL of at least 2", 409);
@@ -1044,7 +1048,13 @@ export class AgentService {
         {},
         {
           plan: [{ id: "0", title: spec.title, status: "pending" as const }],
-          state: { ...task.state, parentId: parent.id },
+          state: {
+            ...task.state,
+            parentId: parent.id,
+            // Delegation targeting (milestone 1): a child can run as a named
+            // registry agent; absent → default behavior unchanged.
+            ...(spec.agentId ? { agentId: spec.agentId } : {}),
+          },
         },
       );
       created.push(saved ?? task);

@@ -12,6 +12,7 @@ export type Section =
   | "connections"
   | "ideas"
   | "goals"
+  | "agents"
   | "apps";
 export interface Mail {
   id: string;

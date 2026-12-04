@@ -279,12 +279,15 @@ export class ConversationAgent {
 export class RestThreadList implements ThreadListClient {
   constructor(private readonly api: MuseApi) {}
 
+  /** Registry agent selection (milestone 1); "default" preserves old behavior. */
+  selectedAgentId = "default";
+
   async list(o: {
     includeArchived?: boolean;
     limit?: number;
     cursor?: string;
   }): Promise<Page<Thread>> {
-    const params = new URLSearchParams({ agentId: "default" });
+    const params = new URLSearchParams({ agentId: this.selectedAgentId });
     if (o.includeArchived) params.set("includeArchived", "true");
     if (o.limit !== undefined) params.set("limit", String(o.limit));
     if (o.cursor) params.set("cursor", o.cursor);
@@ -295,14 +298,22 @@ export class RestThreadList implements ThreadListClient {
   }
 
   rename(id: string, name: string): Promise<void> {
-    return this.api.request(`/api/threads/${id}`, { agentId: "default", name }, "PATCH");
+    return this.api.request(`/api/threads/${id}`, { agentId: this.selectedAgentId, name }, "PATCH");
   }
 
   archive(id: string): Promise<void> {
-    return this.api.request(`/api/threads/${id}/archive`, { agentId: "default" }, "POST");
+    return this.api.request(
+      `/api/threads/${id}/archive`,
+      { agentId: this.selectedAgentId },
+      "POST",
+    );
   }
 
   restore(id: string): Promise<void> {
-    return this.api.request(`/api/threads/${id}`, { agentId: "default", archived: false }, "PATCH");
+    return this.api.request(
+      `/api/threads/${id}`,
+      { agentId: this.selectedAgentId, archived: false },
+      "PATCH",
+    );
   }
 }

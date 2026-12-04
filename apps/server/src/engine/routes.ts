@@ -5,13 +5,39 @@ import type {
   AgentIdentity,
   AgentMemory,
   AgentNotification,
+  AgentRecord,
 } from "../../../../packages/domain/src/agent.ts";
 import { createTaskSchema } from "../../../../packages/domain/src/agent.ts";
 import { AppError } from "../errors.ts";
+import { ensureDefaultAgent } from "./agent-identity.ts";
 import type { AgentService } from "./service.ts";
 
 const text = z.string().trim().min(1).max(4000);
 const memorySchema = z.object({ text, source: z.string().trim().min(1).max(200).optional() });
+const agentInputSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9-]{1,39}$/, "Use 2-40 lowercase letters, digits or dashes")
+    .refine((id) => id !== "default", { message: "That id is reserved" }),
+  name: z.string().trim().min(1).max(80),
+  title: z.string().trim().max(120).optional(),
+  roleDescription: z.string().trim().max(2000).optional(),
+  systemPrompt: z.string().trim().max(12000).optional(),
+  tone: z.enum(["warm", "concise", "thoughtful"]).default("warm"),
+  avatar: z.enum(["sky", "sand", "lilac"]).optional(),
+  type: z.enum(["native", "remote-agui"]).default("native"),
+});
+const agentPatchSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+    title: z.string().trim().max(120).nullable().optional(),
+    roleDescription: z.string().trim().max(2000).nullable().optional(),
+    systemPrompt: z.string().trim().max(12000).nullable().optional(),
+    tone: z.enum(["warm", "concise", "thoughtful"]).optional(),
+    avatar: z.enum(["sky", "sand", "lilac"]).nullable().optional(),
+    status: z.enum(["active", "paused"]).optional(),
+  });
 const goalPatchSchema = z.object({
   status: z.enum(["active", "paused", "completed"]).optional(),
   milestones: z
@@ -148,6 +174,81 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
     );
     if (!identity) throw new AppError("Agent identity changed; refresh and try again", 409);
     return c.json(identity);
+  });
+  // ---- Agent registry (integration milestone 1) ----
+  app.get("/agents", async (c) => {
+    const owner = c.get("owner");
+    await ensureDefaultAgent(service.db, owner);
+    const agents = await service.db.list<AgentRecord>(owner, "agents");
+    return c.json(agents);
+  });
+  app.post("/agents", async (c) => {
+    const body = agentInputSchema.parse(await c.req.json());
+    const owner = c.get("owner");
+    await ensureDefaultAgent(service.db, owner);
+    const record: AgentRecord = {
+      id: body.id,
+      name: body.name,
+      ...(body.title ? { title: body.title } : {}),
+      ...(body.roleDescription ? { roleDescription: body.roleDescription } : {}),
+      ...(body.systemPrompt ? { systemPrompt: body.systemPrompt } : {}),
+      tone: body.tone,
+      ...(body.avatar ? { avatar: body.avatar } : {}),
+      type: body.type,
+      status: "active",
+      configVersion: 0,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const saved = await service.db.insertIfAbsent(owner, "agents", record);
+    if (!saved) throw new AppError("An agent with this id already exists", 409);
+    return c.json(saved, 201);
+  });
+  app.patch("/agents/:id", async (c) => {
+    const body = agentPatchSchema.parse(await c.req.json());
+    const owner = c.get("owner");
+    await ensureDefaultAgent(service.db, owner);
+    const existing = await service.db.get<AgentRecord>(owner, "agents", c.req.param("id"));
+    if (!existing) throw new AppError("Agent not found", 404);
+    // CAS on configVersion: a stale editor cannot clobber a newer change.
+    const expected = { ...existing, updatedAt: existing.updatedAt };
+    const updated = await service.db.compareAndSwap<AgentRecord>(
+      owner,
+      "agents",
+      existing.id,
+      expected,
+      {
+        ...expected,
+        ...("name" in body ? { name: body.name } : {}),
+        ...("title" in body ? { title: body.title } : {}),
+        ...("roleDescription" in body ? { roleDescription: body.roleDescription } : {}),
+        ...("systemPrompt" in body ? { systemPrompt: body.systemPrompt } : {}),
+        ...("tone" in body ? { tone: body.tone } : {}),
+        ...("avatar" in body ? { avatar: body.avatar } : {}),
+        ...("status" in body ? { status: body.status } : {}),
+        configVersion: existing.configVersion + 1,
+        updatedAt: new Date().toISOString(),
+      },
+    );
+    if (!updated) throw new AppError("Agent changed elsewhere; refresh and try again", 409);
+    return c.json(updated);
+  });
+  app.delete("/agents/:id", async (c) => {
+    const owner = c.get("owner");
+    if (c.req.param("id") === "default")
+      throw new AppError("The default agent cannot be removed", 422);
+    await ensureDefaultAgent(service.db, owner);
+    const existing = await service.db.get<AgentRecord>(owner, "agents", c.req.param("id"));
+    if (!existing) throw new AppError("Agent not found", 404);
+    const paused = await service.db.compareAndSwap<AgentRecord>(
+      owner,
+      "agents",
+      existing.id,
+      { ...existing, updatedAt: existing.updatedAt },
+      { ...existing, status: "paused", updatedAt: new Date().toISOString() },
+    );
+    if (!paused) throw new AppError("Agent changed elsewhere; refresh and try again", 409);
+    return c.json({ ok: true });
   });
   app.get("/notifications", async (c) =>
     c.json(await service.db.list<AgentNotification>(c.get("owner"), "notifications")),

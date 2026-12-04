@@ -1100,6 +1100,111 @@ export function DelegateSheet({ goalId, milestoneId }: { goalId?: string; milest
     </Sheet>
   );
 }
+/** Registry agents (milestone 1): list, create and pause the named agents a
+ * thread can run as. The `default` shell keeps the built-in behavior. */
+export function AgentsScreen() {
+  const { data, mutate, refresh } = useAgentWorkspace();
+  const { api } = useWorkspace();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [id, setId] = useState("");
+  const [name, setName] = useState("");
+  const [systemPrompt, setSystemPrompt] = useState("");
+  const agents = data?.agents ?? [];
+  async function toggleStatus(id: string, status: "active" | "paused") {
+    setBusy(true);
+    setError("");
+    try {
+      await api.request(`/api/agent/agents/${id}`, { status }, "PATCH");
+      await refresh();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function create() {
+    setBusy(true);
+    setError("");
+    try {
+      await mutate("/agents", {
+        id: id.trim().toLowerCase().replace(/[^a-z0-9-]/g, "-"),
+        name: name.trim(),
+        ...(systemPrompt.trim() ? { systemPrompt: systemPrompt.trim() } : {}),
+      });
+      setCreating(false);
+      setId("");
+      setName("");
+      setSystemPrompt("");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <View style={{ gap: 20 }}>
+      <AgentStatus />
+      <View style={s.between}>
+        <Text style={s.small}>Named agents a conversation can run as</Text>
+        {!creating && (
+          <Button small icon={Plus} onPress={() => setCreating(true)}>
+            New agent
+          </Button>
+        )}
+      </View>
+      <ErrorNotice error={error} />
+      {creating && (
+        <Card style={{ gap: 10 }}>
+          <Field label="Id (lowercase, dashes)" value={id} onChange={setId} placeholder="researcher" />
+          <Field label="Name" value={name} onChange={setName} placeholder="Researcher" />
+          <Field
+            label="Standing instructions (optional)"
+            value={systemPrompt}
+            onChange={setSystemPrompt}
+            placeholder="How this agent approaches its work"
+            multiline
+          />
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Button busy={busy} disabled={!id.trim() || !name.trim()} onPress={() => void create()}>
+              Create agent
+            </Button>
+            <Button onPress={() => setCreating(false)}>Cancel</Button>
+          </View>
+        </Card>
+      )}
+      {agents.map((agent) => (
+        <Card key={agent.id} style={{ gap: 7 }}>
+          <Text style={s.heading}>{agent.name}</Text>
+          <Text style={s.small}>{agent.id}</Text>
+          {agent.systemPrompt ? (
+            <Text style={s.small} numberOfLines={3}>
+              {agent.systemPrompt}
+            </Text>
+          ) : null}
+          <Chip tint={agent.status === "active" ? colors.green : colors.sand}>
+            {agent.status === "active" ? "Active" : "Paused"}
+          </Chip>
+          {agent.id !== "default" && (
+            <Button
+              small
+              busy={busy}
+              onPress={() =>
+                void toggleStatus(
+                  agent.id,
+                  agent.status === "active" ? "paused" : "active",
+                )
+              }
+            >
+              {agent.status === "active" ? "Pause" : "Resume"}
+            </Button>
+          )}
+        </Card>
+      ))}
+    </View>
+  );
+}
 export function IdeasScreen() {
   const { data, mutate } = useAgentWorkspace();
   const [busy, setBusy] = useState(false);

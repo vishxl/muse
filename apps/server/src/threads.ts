@@ -19,6 +19,8 @@ export interface Thread {
   archived?: boolean;
   createdAt?: string;
   lastUpdatedAt?: string;
+  /** Registry agent this thread runs as (milestone 1); absent = default. */
+  agentId?: string | null;
 }
 
 /** One page of a paginated list. `cursor` is absent when there are no more pages. */
@@ -118,6 +120,8 @@ export interface ThreadRecord {
   /** Null while unnamed — the CAS anchor for atomic first naming. */
   name?: string | null;
   archived: boolean;
+  /** Registry agent for this thread (milestone 1); absent = default. */
+  agentId?: string | null;
   createdAt: string;
   lastUpdatedAt: string;
 }
@@ -221,6 +225,17 @@ export class NativeThreadStore {
     });
   }
 
+  /** Select the registry agent this thread runs as (milestone 1). */
+  async setAgent(owner: string, id: string, agentId: string | null): Promise<void> {
+    const thread = await this.db.get<ThreadRecord>(owner, "threads", id);
+    if (!thread) throw new AppError("Thread not found", 404);
+    await this.db.put(owner, "threads", {
+      ...thread,
+      agentId,
+      lastUpdatedAt: new Date().toISOString(),
+    });
+  }
+
   /** Append AG-UI events to a thread's event log; replay re-folds them. */
   async append(owner: string, id: string, events: AGUIEvent[]): Promise<void> {
     const log = await this.db.get<{ id: string; events: AGUIEvent[] }>(owner, "thread-events", id);
@@ -265,6 +280,7 @@ export class NativeThreadStore {
       archived: record.archived,
       createdAt: record.createdAt,
       lastUpdatedAt: record.lastUpdatedAt,
+      agentId: record.agentId ?? null,
     };
   }
 }

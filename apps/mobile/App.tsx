@@ -9,6 +9,7 @@ import {
   PanelsTopLeft,
   Shapes,
   SquareCheck,
+  Users,
   X,
 } from "lucide-react-native";
 import { Component, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
@@ -26,6 +27,7 @@ import type { Section, Workspace } from "../../packages/domain/src";
 import {
   AgentActivityScreen,
   AgentStatus,
+  AgentsScreen,
   AppsScreen,
   GoalsScreen,
   IdeasScreen,
@@ -46,10 +48,12 @@ const nav: { id: Section; label: string; icon: LucideIcon }[] = [
   { id: "activity", label: "Activity", icon: PanelsTopLeft },
   { id: "ideas", label: "Ideas", icon: Lightbulb },
   { id: "goals", label: "Goals", icon: SquareCheck },
+  { id: "agents", label: "Agents", icon: Users },
   { id: "apps", label: "Apps", icon: Shapes },
 ];
 const titles: Partial<Record<Section, { title: string; subtitle: string }>> = {
   activity: { title: "Activity", subtitle: "Plans, progress, decisions and results." },
+  agents: { title: "Agents", subtitle: "Named agents a conversation can run as." },
   ideas: { title: "Ideas", subtitle: "Useful next steps, grounded in your world." },
   goals: {
     title: "Goals",
@@ -311,7 +315,9 @@ function WorkspaceShell({
                 ? IdeasScreen
                 : section === "goals"
                   ? GoalsScreen
-                  : AppsScreen;
+                  : section === "agents"
+                    ? AgentsScreen
+                    : AppsScreen;
   const utility = ["mail", "calendar", "browser", "files"].includes(section);
   return (
     <>
