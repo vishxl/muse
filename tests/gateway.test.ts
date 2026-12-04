@@ -11,7 +11,8 @@ const rule = (partial: Partial<PolicyRule>): PolicyRule => ({
   enabled: true,
   match: partial.match ?? {},
   effect: partial.effect ?? "allow",
-  createdAt: "2026-01-01T00:00:00.000Z",
+  ...(partial.note ? { note: partial.note } : {}),
+  createdAt: partial.createdAt ?? "2026-01-01T00:00:00.000Z",
 });
 
 test("classification: read-only union, destructive word set, normal fallback", () => {
@@ -94,5 +95,42 @@ test("gatewayRun: allow audits mutating calls, deny blocks, approve parks via pr
   assert.equal(response.status, "waiting_approval");
   assert.equal(typeof response.actionId, "string");
   assert.equal(proposed.length, 1);
+  await db.close();
+});
+
+test("always-allow scope: recorded policy lets a repeat call through", async () => {
+  const db: Store = await createStore();
+  const deps = {
+    db,
+    owner: "always-user",
+    propose: async () => ({ id: "p1" }),
+  };
+  const tool = "create_routine";
+  const args = { title: "R", prompt: "p", intervalMinutes: 10 };
+  await db.put(
+    "always-user",
+    "policies",
+    rule({ id: "appr-r", effect: "approve", match: { tool } }),
+  );
+  const first = await gatewayRun(deps, tool, args);
+  assert.equal(first.type, "approve");
+  // Approval with scope "always" records a tool-level allow rule (as decide does).
+  await db.put(
+    "always-user",
+    "policies",
+    rule({
+      id: "always-r",
+      effect: "allow",
+      match: { tool },
+      note: "Allowed from an approval (always allow this tool)",
+      createdAt: "2026-01-02T00:00:00.000Z",
+    }),
+  );
+  const again = await gatewayRun(deps, tool, {
+    title: "Different",
+    prompt: "q",
+    intervalMinutes: 15,
+  });
+  assert.equal(again.type, "allow");
   await db.close();
 });
