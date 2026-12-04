@@ -190,6 +190,32 @@ export interface AuditRow {
   verdict: "allow" | "deny" | "approve" | "expired";
   source: "policy" | "action-service" | "connector";
 }
+/** Skills + automatic learning (integration milestone 3). A skill is a
+ * reusable procedure captured from completed work, reviewed by the user, and
+ * injected as data at prompt assembly. `assignedAgents: ["*"]` is global. */
+export interface Skill {
+  id: string;
+  title: string;
+  summary: string;
+  instructions: string;
+  tools: string[];
+  assignedAgents: string[];
+  status: "published";
+  version: number;
+  createdAt: string;
+}
+export interface SkillCandidate {
+  id: string;
+  slug: string;
+  title: string;
+  summary: string;
+  instructions: string;
+  tools: string[];
+  assignedAgents: string[];
+  status: "pending" | "published" | "dismissed";
+  sourceTaskId: string;
+  createdAt: string;
+}
 export interface AgentWorkspace {
   tasks: AgentTask[];
   goals: Goal[];
@@ -202,6 +228,8 @@ export interface AgentWorkspace {
   identity: AgentIdentity;
   /** Registry agents (milestone 1), including the `default` shell. */
   agents?: AgentRecord[];
+  /** Skill candidates awaiting review (milestone 3). */
+  skillCandidates?: SkillCandidate[];
   worker: { running: boolean; lastTickAt?: string };
 }
 /** A proactive watch over a source (see the observe-mode pipeline). Pause/resume

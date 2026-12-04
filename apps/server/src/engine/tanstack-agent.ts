@@ -16,7 +16,7 @@ import type { RunInput, ToolDef } from "../seams.ts";
 
 // Same "provider/model" strings, env vars and base URL formats as the AI SDK resolver in
 // the former runtime. Each provider SDK retries transient failures up to MODEL_MAX_RETRIES times.
-function adapter(spec: string) {
+export function adapter(spec: string) {
   const [, provider = "", model = ""] = spec.trim().match(/^([^/:]*)[/:](.*)$/) ?? [];
   if (!provider || !model.trim())
     throw new Error(
@@ -577,4 +577,28 @@ export function tanstackAgent(options: {
       });
     },
   };
+}
+
+/** One-shot completion (milestone 3): no tools, no loop — a single model call
+ * returning the full text. Used by the skill extractor; throws on failure so
+ * the caller can skip silently. */
+export async function oneShot(model: string, prompt: string): Promise<string> {
+  if (!model) throw new Error("No model configured");
+  const stream = chat({
+    adapter: adapter(model),
+    messages: [{ id: "one-shot", role: "user", content: prompt } as never],
+    systemPrompts: [],
+    tools: [],
+    agentLoopStrategy: () => false,
+    threadId: "one-shot",
+    runId: "one-shot",
+  });
+  let text = "";
+  for await (const chunk of stream) {
+    const event = chunk as { type: EventType; delta?: string };
+    if (event.type === EventType.TEXT_MESSAGE_CONTENT && typeof event.delta === "string")
+      text += event.delta;
+  }
+  if (!text.trim()) throw new Error("Empty completion");
+  return text;
 }

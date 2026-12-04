@@ -4,9 +4,9 @@ import { z } from "zod";
 import {
   type AgentArtifact,
   type AgentIdentity,
-  type AgentRecord,
   type AgentMemory,
   type AgentNotification,
+  type AgentRecord,
   type AgentTask,
   type AgentWorkspace,
   createTaskSchema,
@@ -18,6 +18,7 @@ import {
   monitorInputSchema,
   type Routine,
   type RunEvent,
+  type SkillCandidate,
 } from "../../../../packages/domain/src/agent.ts";
 import type {
   ActionProposal,
@@ -35,6 +36,7 @@ import { AppError } from "../errors.ts";
 import type { Files } from "../files.ts";
 import { backgroundFailure } from "../log.ts";
 import { SearchService } from "../search.ts";
+import { captureSkillCandidate, qualifiesForCapture } from "../skills.ts";
 import { foldEvents, NativeThreadStore } from "../threads.ts";
 import type { WorkspaceService } from "../workspace.ts";
 import { CHAT_LEASE_MS, claimChatRun, readChatRun, saveChatRunFenced } from "./chat-run-store.ts";
@@ -50,6 +52,7 @@ import {
   pageLines,
   withoutRelativeTimes,
 } from "./page-diff.ts";
+import { oneShot } from "./tanstack-agent.ts";
 import {
   recordEval,
   type SourceEvent,
@@ -272,19 +275,31 @@ export class AgentService {
   }
   async snapshot(owner: string): Promise<AgentWorkspace> {
     await this.ensure(owner);
-    const [tasks, goals, monitors, watches, ideas, memories, artifacts, notifications, identity, agents] =
-      await Promise.all([
-        this.db.list<AgentTask>(owner, "tasks"),
-        this.db.list<Goal>(owner, "goals"),
-        this.db.list<Monitor>(owner, "monitors"),
-        this.db.list<Watch>(owner, "watches"),
-        this.db.list<Idea>(owner, "ideas"),
-        this.db.list<AgentMemory>(owner, "memories"),
-        this.db.list<AgentArtifact>(owner, "agent-artifacts"),
-        this.db.list<AgentNotification>(owner, "notifications"),
-        this.db.get<AgentIdentity>(owner, "agent-settings", "identity"),
-        this.db.list<AgentRecord>(owner, "agents"),
-      ]);
+    const [
+      tasks,
+      goals,
+      monitors,
+      watches,
+      ideas,
+      memories,
+      artifacts,
+      notifications,
+      identity,
+      agents,
+      skillCandidates,
+    ] = await Promise.all([
+      this.db.list<AgentTask>(owner, "tasks"),
+      this.db.list<Goal>(owner, "goals"),
+      this.db.list<Monitor>(owner, "monitors"),
+      this.db.list<Watch>(owner, "watches"),
+      this.db.list<Idea>(owner, "ideas"),
+      this.db.list<AgentMemory>(owner, "memories"),
+      this.db.list<AgentArtifact>(owner, "agent-artifacts"),
+      this.db.list<AgentNotification>(owner, "notifications"),
+      this.db.get<AgentIdentity>(owner, "agent-settings", "identity"),
+      this.db.list<AgentRecord>(owner, "agents"),
+      this.db.list<SkillCandidate>(owner, "skill-candidates"),
+    ]);
     const heartbeat = await this.db.get<{ lastTickAt: string }>("system", "worker-status", "tasks");
     return {
       tasks,
@@ -297,6 +312,7 @@ export class AgentService {
       notifications,
       identity: identity ?? { name: "OpenMuse", tone: "warm" },
       agents,
+      skillCandidates: skillCandidates.filter((c) => c.status === "pending").slice(0, 20),
       worker: {
         running:
           this.worker.running ||
@@ -1319,6 +1335,7 @@ export class AgentService {
             break;
         }
       }
+      this.maybeProposeSkill(owner, task);
     } else if (task.status === "failed") {
       await this.notify(
         owner,
@@ -1414,6 +1431,29 @@ export class AgentService {
         { status: "active", error: task.error },
         { status: "paused" },
       );
+  }
+  /**
+   * Skill capture (milestone 3), fired from publishOutcome on success. Runs
+   * detached: a slow or failed extraction must never delay the settle path.
+   * Note publishOutcome re-runs from maintenance — capture is idempotent via
+   * the trace-digest candidate id.
+   */
+  private maybeProposeSkill(owner: string, task: AgentTask): void {
+    if (!qualifiesForCapture(task)) return;
+    void (async () => {
+      try {
+        const events = await this.db.listByTaskId<RunEvent>(owner, "run-events", task.id);
+        await captureSkillCandidate(
+          this.db,
+          owner,
+          { id: task.id, title: task.title, prompt: task.prompt, state: task.state },
+          events,
+          async (prompt) => await oneShot(this.config.model ?? "", prompt),
+        );
+      } catch (error) {
+        backgroundFailure("skill capture", error);
+      }
+    })();
   }
   private async document(
     owner: string,

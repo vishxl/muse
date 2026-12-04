@@ -1157,12 +1157,12 @@ export function AgentsScreen() {
       <ErrorNotice error={error} />
       {creating && (
         <Card style={{ gap: 10 }}>
-          <Field label="Id (lowercase, dashes)" value={id} onChange={setId} placeholder="researcher" />
-          <Field label="Name" value={name} onChange={setName} placeholder="Researcher" />
+          <Field label="Id (lowercase, dashes)" value={id} onChangeText={setId} placeholder="researcher" />
+          <Field label="Name" value={name} onChangeText={setName} placeholder="Researcher" />
           <Field
             label="Standing instructions (optional)"
             value={systemPrompt}
-            onChange={setSystemPrompt}
+            onChangeText={setSystemPrompt}
             placeholder="How this agent approaches its work"
             multiline
           />
@@ -1183,7 +1183,7 @@ export function AgentsScreen() {
               {agent.systemPrompt}
             </Text>
           ) : null}
-          <Chip tint={agent.status === "active" ? colors.green : colors.sand}>
+          <Chip tint={agent.status === "active" ? colors.green : colors.lavender}>
             {agent.status === "active" ? "Active" : "Paused"}
           </Chip>
           {agent.id !== "default" && (
@@ -1200,6 +1200,82 @@ export function AgentsScreen() {
               {agent.status === "active" ? "Pause" : "Resume"}
             </Button>
           )}
+        </Card>
+      ))}
+    </View>
+  );
+}
+/** Skill candidates awaiting review (milestone 3): publish or dismiss what the
+ * agent learned from its completed work. */
+export function SkillCandidatesCard() {
+  const { data, mutate, refresh } = useAgentWorkspace();
+  const { api } = useWorkspace();
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [instructions, setInstructions] = useState("");
+  const candidates = data?.skillCandidates ?? [];
+  async function decide(id: string, action: "publish" | "dismiss", body?: Record<string, unknown>) {
+    setBusy(id);
+    setError("");
+    try {
+      await api.request(`/api/agent/skill-candidates/${id}`, { action, ...body });
+      await refresh();
+      setEditing(null);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  if (!candidates.length) return null;
+  return (
+    <View style={{ gap: 12 }}>
+      <SectionHeading title="Learned procedures" />
+      <Text style={s.small}>
+        The agent noticed it repeated a workflow. Review it, edit it, and publish it as a skill it
+        can follow next time.
+      </Text>
+      <ErrorNotice error={error} />
+      {candidates.map((candidate) => (
+        <Card key={candidate.id} style={{ gap: 7 }}>
+          <Text style={s.heading}>{candidate.title}</Text>
+          {candidate.summary ? <Text style={s.small}>{candidate.summary}</Text> : null}
+          {editing === candidate.id ? (
+            <Field
+              label="Instructions"
+              value={instructions}
+              onChangeText={setInstructions}
+              multiline
+            />
+          ) : null}
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Button
+              small
+              busy={busy === candidate.id}
+              onPress={() =>
+                void decide(candidate.id, "publish", {
+                  ...(editing === candidate.id ? { instructions } : {}),
+                })
+              }
+            >
+              Publish skill
+            </Button>
+            {editing === candidate.id ? null : (
+              <Button
+                small
+                onPress={() => {
+                  setEditing(candidate.id);
+                  setInstructions(candidate.instructions);
+                }}
+              >
+                Edit
+              </Button>
+            )}
+            <Button small busy={busy === candidate.id} onPress={() => void decide(candidate.id, "dismiss")}>
+              Dismiss
+            </Button>
+          </View>
         </Card>
       ))}
     </View>
@@ -1224,6 +1300,7 @@ export function IdeasScreen() {
   return (
     <View style={{ gap: 20 }}>
       <AgentStatus />
+      <SkillCandidatesCard />
       <View style={s.between}>
         <Text style={s.small}>Inspired by your connected apps</Text>
         <Button small icon={RefreshCw} busy={busy} onPress={() => void refreshIdeas()}>

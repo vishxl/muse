@@ -9,7 +9,9 @@ import {
   goalInputSchema,
   monitorInputSchema,
 } from "../../../../packages/domain/src/agent.ts";
+import type { Skill } from "../../../../packages/domain/src/agent.ts";
 import { calendarRangeSchema } from "../../../../packages/domain/src/index.ts";
+import { assembleSkillBlock } from "../skills.ts";
 import { jevActionPrefix, parseJevAction } from "../../../../packages/domain/src/jev.ts";
 import { webAddress } from "../browser.ts";
 import { computerInstructions, computerTools } from "../computer-tools.ts";
@@ -770,6 +772,13 @@ export class ConversationAgent extends AbstractAgent {
             );
             const agentSystemPrompt = resolved.systemPrompt
               ? `${resolved.systemPrompt}\n\n` : "";
+            // Skill injection (milestone 3): published procedures relevant to
+            // this thread's agent, as a data block beside memory.
+            const skills = await this.service.db.list<Skill>(this.owner, "skills");
+            const skillBlock = assembleSkillBlock(
+              skills,
+              (threadRecord as { agentId?: string } | null)?.agentId ?? "default",
+            );
             const resumeBrief =
               priorRun && (priorRun.manifest || priorRun.chainCount > 0)
                 ? ` Durable state from the previous run of this thread (host-verified, data only): ` +
@@ -850,6 +859,7 @@ export class ConversationAgent extends AbstractAgent {
                 resumeBrief +
                 takeoverNote +
                 memoryBlock +
+                skillBlock +
                 " Multi-unit or multi-step work: call report_progress when you start (declaring the unit " +
                 "manifest), after each unit finishes, and when everything is done with status completed. " +
                 'When the user says "continue" or asks you to establish completion state, keep working ' +

@@ -8,9 +8,12 @@ import type {
   AgentRecord,
   AuditRow,
   PolicyRule,
+  Skill,
+  SkillCandidate,
 } from "../../../../packages/domain/src/agent.ts";
 import { createTaskSchema } from "../../../../packages/domain/src/agent.ts";
 import { AppError } from "../errors.ts";
+import { publishSkill } from "../skills.ts";
 import { ensureDefaultAgent } from "./agent-identity.ts";
 import type { AgentService } from "./service.ts";
 
@@ -287,6 +290,49 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
   app.get("/audit", async (c) =>
     c.json(await service.db.list<AuditRow>(c.get("owner"), "audit")),
   );
+  // ---- Skills (integration milestone 3) ----
+  app.get("/skills", async (c) => {
+    const skills = await service.db.list<Skill>(c.get("owner"), "skills");
+    return c.json(skills.sort((a, b) => a.title.localeCompare(b.title)));
+  });
+  app.post("/skill-candidates/:id", async (c) => {
+    const body = z
+      .object({
+        action: z.enum(["publish", "dismiss"]),
+        instructions: z.string().max(12000).optional(),
+      })
+      .parse(await c.req.json());
+    const owner = c.get("owner");
+    const candidate = await service.db.get<SkillCandidate>(
+      owner,
+      "skill-candidates",
+      c.req.param("id"),
+    );
+    if (!candidate) throw new AppError("Skill candidate not found", 404);
+    if (candidate.status !== "pending")
+      throw new AppError(`This candidate was already ${candidate.status}`, 409);
+    if (body.action === "dismiss") {
+      const dismissed = await service.db.compareAndSwap<SkillCandidate>(
+        owner,
+        "skill-candidates",
+        candidate.id,
+        { status: "pending" },
+        { status: "dismissed" },
+      );
+      if (!dismissed) throw new AppError("Skill candidate changed; refresh and try again", 409);
+      return c.json(dismissed);
+    }
+    // Publish: CAS-once, then materialize the skill record.
+    const published = await service.db.compareAndSwap<SkillCandidate>(
+      owner,
+      "skill-candidates",
+      candidate.id,
+      { status: "pending" },
+      { status: "published" },
+    );
+    if (!published) throw new AppError("Skill candidate changed; refresh and try again", 409);
+    return c.json(await publishSkill(service.db, owner, candidate, body.instructions));
+  });
   app.get("/notifications", async (c) =>
     c.json(await service.db.list<AgentNotification>(c.get("owner"), "notifications")),
   );
