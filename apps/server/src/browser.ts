@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import type { EgressPolicy } from "../../../packages/domain/src/egress.ts";
 import type { BrowserSession } from "../../../packages/domain/src/index.ts";
 import type { Auth } from "./auth.ts";
 import { browserConsole } from "./browser-console.ts";
@@ -166,8 +167,16 @@ export class BrowserService {
   private async openOwned(owner: string, id: string, url?: string, signal?: AbortSignal) {
     const value = await this.get(owner, id);
     const target = url ?? value.url;
+    // Egress policy (M4): sent with the session-create body only when the owner
+    // configured one; the worker keeps its default posture otherwise.
+    const policy = await this.db.get<EgressPolicy>(owner, "egress-policies", "default");
+    const body = {
+      id,
+      url: target,
+      ...(policy && policy.mode !== "default" ? { policy } : {}),
+    };
     try {
-      const response = await this.request("/sessions", { id, url: target }, signal);
+      const response = await this.request("/sessions", body, signal);
       return await this.save(owner, await response.json(), id);
     } catch (error) {
       signal?.throwIfAborted();
@@ -182,7 +191,7 @@ export class BrowserService {
           (await this.closeIdle(owner, id, ttl)) > 0 || Boolean(await this.evictLruIdle(owner, id));
         if (freed) {
           try {
-            const response = await this.request("/sessions", { id, url: target }, signal);
+            const response = await this.request("/sessions", body, signal);
             return await this.save(owner, await response.json(), id);
           } catch (retryError) {
             // Still capped after freeing: report the detailed listing below

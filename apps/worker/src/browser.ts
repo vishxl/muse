@@ -2,6 +2,11 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright";
 import {
+  DEFAULT_EGRESS_POLICY,
+  type EgressPolicy,
+  parseEgressPolicy,
+} from "../../../packages/domain/src/egress.ts";
+import {
   capturePdfDownload,
   MAX_DOWNLOAD_BYTES,
   type PdfDownload,
@@ -46,7 +51,10 @@ export async function createBrowserManager(
   const sessions = new Map<string, Session>();
   const running = new Map<string, Running>();
   const queues = new Map<string, Promise<unknown>>();
-  const proxy = await createProxy();
+  // ponytail: one mutable policy for the whole worker — exact for the
+  // single-owner deployment; per-session proxies if multi-owner ever lands.
+  let egressPolicy: EgressPolicy = DEFAULT_EGRESS_POLICY;
+  const proxy = await createProxy(undefined, () => egressPolicy);
   for (const id of await readdir(dataDir)) {
     if (!SESSION_ID.test(id)) continue;
     try {
@@ -157,7 +165,8 @@ export async function createBrowserManager(
     await persist(result);
     return result;
   }
-  async function createSession(id: string, url: string) {
+  async function createSession(id: string, url: string, policy?: unknown) {
+    if (policy !== undefined) egressPolicy = parseEgressPolicy(policy);
     await validatePublicUrl(url);
     if (running.has(id)) return navigate(id, url);
     if (running.size >= maxSessions)
@@ -310,8 +319,8 @@ export async function createBrowserManager(
   sweeper.unref();
   return {
     list: () => [...sessions.values()],
-    create: (id: string, url: string) =>
-      serial("create", () => serial(id, () => createSession(id, url))),
+    create: (id: string, url: string, policy?: unknown) =>
+      serial("create", () => serial(id, () => createSession(id, url, policy))),
     navigate: (id: string, url: string) => serial(id, () => navigate(id, url)),
     closeSession: (id: string) => serial(id, () => closeSession(id)),
     screenshot: (id: string) =>

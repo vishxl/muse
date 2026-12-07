@@ -25,8 +25,8 @@ export const ok = (stdout = ""): DockerResult => ({
   interrupted: false,
   truncated: false,
 });
-export function sandbox(running = true, owner = "owner") {
-  const identity = computerIdentity(config, owner);
+export function sandbox(running = true, owner = "owner", runtime?: string, agentId?: string) {
+  const identity = computerIdentity(config, owner, agentId);
   return {
     Id: "container-id",
     Name: `/${identity.container}`,
@@ -58,6 +58,7 @@ export function sandbox(running = true, owner = "owner") {
       IpcMode: "private",
       Tmpfs: { "/tmp": "rw,nosuid,nodev,noexec,size=67108864,mode=1777" },
       RestartPolicy: { Name: "no" },
+      ...(runtime ? { Runtime: runtime } : {}),
     },
     Mounts: [{ Type: "volume", Name: identity.volume, Destination: "/workspace", RW: true }],
     NetworkSettings: { Networks: { none: {} } },
@@ -70,16 +71,26 @@ export function fixture(
     inspect?: ReturnType<typeof sandbox>;
     missing?: boolean;
     owner?: string;
+    /** HostConfig.Runtime reported by the fake inspect (for runtime-knob tests). */
+    runtime?: string;
+    /** Agent scope for identity derivation (per-agent isolation tests). */
+    agentId?: string;
   } = {},
 ) {
-  const identity = computerIdentity(config, options.owner ?? "owner");
+  const identity = computerIdentity(config, options.owner ?? "owner", options.agentId);
   const calls: { args: string[]; timeoutMs: number; input?: string }[] = [];
+  let created = false;
   const runner: DockerRunner = async (args, opts) => {
     calls.push({ args, timeoutMs: opts.timeoutMs, input: opts.input });
+    if (args[0] === "container" && args[1] === "create") created = true;
     if (args[0] === "container" && args[1] === "ls")
-      return ok(options.missing ? "" : "container-id\n");
+      return ok(options.missing && !created ? "" : "container-id\n");
     if (args[0] === "container" && args[1] === "inspect")
-      return ok(JSON.stringify([options.inspect ?? sandbox(true, options.owner)]));
+      return ok(
+        JSON.stringify([
+          options.inspect ?? sandbox(true, options.owner, options.runtime, options.agentId),
+        ]),
+      );
     if (args[0] === "volume" && args[1] === "ls") return ok(identity.volume);
     if (args[0] === "volume" && args[1] === "inspect")
       return ok(

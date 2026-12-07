@@ -18,10 +18,11 @@ export interface ComputerBackend {
   provider: ComputerProvider;
   receipts: string;
   network: "enabled" | "disabled";
-  state(owner: string): Promise<ComputerState>;
-  start(owner: string): Promise<void>;
-  stop(owner: string): Promise<void>;
-  running(owner: string): Promise<ComputerSession>;
+  /** agentId scopes an isolated agent (M4) to its own container/volume; absent = owner scope. */
+  state(owner: string, agentId?: string): Promise<ComputerState>;
+  start(owner: string, agentId?: string): Promise<void>;
+  stop(owner: string, agentId?: string): Promise<void>;
+  running(owner: string, agentId?: string): Promise<ComputerSession>;
 }
 const controlTimeout = 10000;
 const stopped = () => new AppError("Start the computer before using its terminal or files", 409);
@@ -56,6 +57,7 @@ const inspectionSchema = z.object({
     IpcMode: z.string(),
     Tmpfs: z.record(z.string(), z.string()).nullable(),
     RestartPolicy: z.object({ Name: z.string() }),
+    Runtime: z.string().optional(),
   }),
   Mounts: z.array(
     z.object({
@@ -94,8 +96,8 @@ export class DockerComputer implements ComputerBackend {
       );
     return result.stdout;
   }
-  private async inspect(owner: string): Promise<Inspection | undefined> {
-    const identity = computerIdentity(this.config, owner);
+  private async inspect(owner: string, agentId?: string): Promise<Inspection | undefined> {
+    const identity = computerIdentity(this.config, owner, agentId);
     const found = (
       await this.checked([
         "container",
@@ -148,6 +150,9 @@ export class DockerComputer implements ComputerBackend {
       h.PidMode === "" &&
       h.IpcMode === "private" &&
       h.RestartPolicy.Name === "no" &&
+      // Opt-in runtime: required to match only when configured, so containers
+      // created before the knob still attach on default installs.
+      (!this.config.computerRuntime || h.Runtime === this.config.computerRuntime) &&
       Object.keys(h.Tmpfs ?? {}).length === 1 &&
       h.Tmpfs?.["/tmp"] === "rw,nosuid,nodev,noexec,size=67108864,mode=1777" &&
       c.Mounts.length === 1 &&
@@ -161,11 +166,11 @@ export class DockerComputer implements ComputerBackend {
         "Computer ownership or isolation does not match this deployment; refusing to attach",
         409,
       );
-    await this.verifyVolume(owner);
+    await this.verifyVolume(owner, agentId);
     return c;
   }
-  private async verifyVolume(owner: string) {
-    const identity = computerIdentity(this.config, owner);
+  private async verifyVolume(owner: string, agentId?: string) {
+    const identity = computerIdentity(this.config, owner, agentId);
     const parsed = z
       .array(
         z.object({
@@ -190,13 +195,13 @@ export class DockerComputer implements ComputerBackend {
       throw new AppError("Computer workspace ownership or isolation does not match", 409);
   }
 
-  async state(owner: string): Promise<ComputerState> {
-    const info = await this.inspect(owner);
+  async state(owner: string, agentId?: string): Promise<ComputerState> {
+    const info = await this.inspect(owner, agentId);
     return !info ? "missing" : info.State.Running ? "running" : "stopped";
   }
-  async start(owner: string) {
-    const identity = computerIdentity(this.config, owner);
-    const existing = await this.inspect(owner);
+  async start(owner: string, agentId?: string) {
+    const identity = computerIdentity(this.config, owner, agentId);
+    const existing = await this.inspect(owner, agentId);
     if (existing) {
       if (!existing.State.Running) await this.checked(["container", "start", identity.container]);
       return;
@@ -216,7 +221,7 @@ export class DockerComputer implements ComputerBackend {
       ])
     ).trim();
     if (!volume) await this.checked(["volume", "create", ...labels, identity.volume]);
-    await this.verifyVolume(owner);
+    await this.verifyVolume(owner, agentId);
     await this.checked([
       "container",
       "create",
@@ -225,6 +230,8 @@ export class DockerComputer implements ComputerBackend {
       "--name",
       identity.container,
       ...labels,
+      // Opt-in alternate runtime (e.g. runsc/gVisor); unset keeps the default.
+      ...(this.config.computerRuntime ? ["--runtime", this.config.computerRuntime] : []),
       "--user",
       "1000:1000",
       "--workdir",
@@ -261,22 +268,22 @@ export class DockerComputer implements ComputerBackend {
       this.image(),
       "infinity",
     ]);
-    await this.inspect(owner);
+    await this.inspect(owner, agentId);
     await this.checked(["container", "start", identity.container]);
   }
-  async stop(owner: string) {
+  async stop(owner: string, agentId?: string) {
     if ((await this.inspect(owner))?.State.Running)
       await this.checked([
         "container",
         "stop",
         "--time",
         "2",
-        computerIdentity(this.config, owner).container,
+        computerIdentity(this.config, owner, agentId).container,
       ]);
   }
-  async running(owner: string): Promise<ComputerSession> {
-    if ((await this.state(owner)) !== "running") throw stopped();
-    const container = computerIdentity(this.config, owner).container;
+  async running(owner: string, agentId?: string): Promise<ComputerSession> {
+    if ((await this.state(owner, agentId)) !== "running") throw stopped();
+    const container = computerIdentity(this.config, owner, agentId).container;
     return {
       exec: (command, cwd, signal) =>
         this.docker(
@@ -331,20 +338,20 @@ export class DesktopComputerBackend implements ComputerBackend {
     private readonly config: Config,
     private readonly desktop: E2BDesktopComputer,
   ) {}
-  private labels(owner: string) {
-    return computerIdentity(this.config, owner).labels;
+  private labels(owner: string, agentId?: string) {
+    return computerIdentity(this.config, owner, agentId).labels;
   }
-  state(owner: string) {
-    return this.desktop.state(this.labels(owner));
+  state(owner: string, agentId?: string) {
+    return this.desktop.state(this.labels(owner, agentId));
   }
-  start(owner: string) {
-    return this.desktop.start(this.labels(owner));
+  start(owner: string, agentId?: string) {
+    return this.desktop.start(this.labels(owner, agentId));
   }
-  stop(owner: string) {
-    return this.desktop.stop(this.labels(owner));
+  stop(owner: string, agentId?: string) {
+    return this.desktop.stop(this.labels(owner, agentId));
   }
-  async running(owner: string): Promise<ComputerSession> {
-    const labels = this.labels(owner);
+  async running(owner: string, agentId?: string): Promise<ComputerSession> {
+    const labels = this.labels(owner, agentId);
     const verified = await this.desktop.inspect(labels);
     if (verified?.state !== "running") throw stopped();
     return {
@@ -367,7 +374,7 @@ export class DesktopComputerBackend implements ComputerBackend {
             verified,
           },
         ),
-      stop: () => this.stop(owner),
+      stop: () => this.stop(owner, agentId),
     };
   }
 }

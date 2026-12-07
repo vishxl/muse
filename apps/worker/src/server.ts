@@ -67,7 +67,11 @@ export async function createWorkerServer(
       }
       if (pathname === "/sessions" && request.method === "POST") {
         const body = await readBody(request);
-        json(201, await browser.create(validateSessionId(body.id), requiredUrl(body)));
+        // Egress policy (M4): optional; malformed policy fails the create so a
+        // session never runs under an unparsable rule set (fail-closed).
+        if (body.policy !== undefined && typeof body.policy !== "object")
+          throw new WorkerError("INVALID_BODY", "The egress policy must be an object.", 400);
+        json(201, await browser.create(validateSessionId(body.id), requiredUrl(body), body.policy));
         return;
       }
       const match =

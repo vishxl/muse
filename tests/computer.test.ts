@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
-import { ComputerService, type DockerResult } from "../apps/server/src/computer.ts";
+import {
+  ComputerService,
+  computerIdentity,
+  type DockerResult,
+} from "../apps/server/src/computer.ts";
 import { createStore, type Store } from "../apps/server/src/db.ts";
 import { config, fixture, ok, sandbox } from "./helpers/computer.ts";
 
@@ -398,4 +402,68 @@ test("a command marked dead after the lease check is never executed", async () =
   } finally {
     db.get = originalGet;
   }
+});
+
+test("COMPUTER_RUNTIME opt-in: create argv carries --runtime and the gate requires a match", async () => {
+  const f = fixture({ missing: true, runtime: "runsc" });
+  const service = new ComputerService(db, { ...config, computerRuntime: "runsc" }, f.runner);
+  await service.start("owner");
+  const create = f.calls.find((c) => c.args[0] === "container" && c.args[1] === "create");
+  assert.ok(create);
+  const i = create.args.indexOf("--runtime");
+  assert.ok(i > 0, "create must include --runtime");
+  assert.equal(create.args[i + 1], "runsc");
+  // Mismatched runtime on inspect is refused.
+  const bad = fixture({ runtime: "seccomp" });
+  const strict = new ComputerService(db, { ...config, computerRuntime: "runsc" }, bad.runner);
+  await assert.rejects(strict.start("owner"), /refusing to attach/);
+  // Default install (no knob) attaches a runtime-less container unchanged.
+  const plain = fixture();
+  await new ComputerService(db, config, plain.runner).start("owner");
+});
+
+test("an isolated agent gets its own container, volume, lease and receipts", async () => {
+  const f = fixture({ missing: true, agentId: "researcher" });
+  const service = new ComputerService(db, config, f.runner);
+  const snapshot = await service.start("owner", "researcher");
+  assert.equal(snapshot.status, "running", snapshot.message ?? "no message");
+  const create = f.calls.find((c) => c.args[0] === "container" && c.args[1] === "create");
+  assert.ok(create);
+  const identity = computerIdentity(config, "owner", "researcher");
+  assert.ok(create.args.includes(identity.container), "agent-scoped container name");
+  assert.ok(
+    create.args.includes(`dev.openmuse.agent=${identity.labels["dev.openmuse.agent"]}`),
+    "agent label present",
+  );
+  // Lease lives at its own id, separate from the owner's lease row.
+  const lease = await db.get<{ id: string; token: string }>(
+    "owner",
+    "computer-state",
+    "agent:researcher",
+  );
+  assert.ok(lease);
+  assert.equal(lease.id, "agent:researcher");
+  // Command receipts land under the agent's receipts kind.
+  const result = await service.execute("owner", { command: "echo hi" }, { agentId: "researcher" });
+  assert.equal(result.status, "succeeded");
+  assert.ok(await db.get("owner", "computer-commands:agent-researcher", result.id));
+  // Receipts are scoped: the owner snapshot never shows the agent's command.
+  const ownerCommands = (await service.snapshot("owner")).commands.map((c) => c.id);
+  const agentCommands = (await service.snapshot("owner", "researcher")).commands.map((c) => c.id);
+  assert.ok(!ownerCommands.includes(result.id), "owner receipts exclude the agent's");
+  assert.ok(agentCommands.includes(result.id), "agent receipts include its own command");
+});
+
+test("without agentId, behavior is byte-identical to the pre-isolation code", async () => {
+  const f = fixture({ missing: true });
+  const service = new ComputerService(db, config, f.runner);
+  await service.start("owner");
+  const create = f.calls.find((c) => c.args[0] === "container" && c.args[1] === "create");
+  assert.ok(create);
+  const identity = computerIdentity(config, "owner");
+  assert.ok(create.args.includes(identity.container));
+  assert.ok(!create.args.includes("--runtime"));
+  assert.ok(!("dev.openmuse.agent" in identity.labels));
+  const lease = await db.get("owner", "computer-state", "lease");
+  assert.ok(lease);
 });

@@ -136,9 +136,11 @@ export const runDocker: DockerRunner = (args, options) =>
     else child.stdin.end(options.input ?? "");
   });
 
-export function computerIdentity(config: Config, owner: string) {
+export function computerIdentity(config: Config, owner: string, agentId?: string) {
   const deployment = hash(config.computerDeploymentId ?? config.publicUrl).slice(0, 16);
-  const ownerHash = hash(owner).slice(0, 24);
+  // An isolated agent (M4) gets its own container/volume namespace; without an
+  // agentId the derivation is exactly as before, so existing containers match.
+  const ownerHash = hash(agentId ? `${owner}:${agentId}` : owner).slice(0, 24);
   const name = `openmuse-${deployment}-${ownerHash}`;
   return {
     container: `${name}-computer`,
@@ -147,6 +149,7 @@ export function computerIdentity(config: Config, owner: string) {
       "dev.openmuse.managed": "computer-v1",
       "dev.openmuse.deployment": deployment,
       "dev.openmuse.owner": ownerHash,
+      ...(agentId ? { "dev.openmuse.agent": hash(agentId).slice(0, 12) } : {}),
     } as Record<string, string>,
   };
 }
@@ -222,15 +225,23 @@ export class ComputerService {
   private get receipts() {
     return this.backend.receipts;
   }
+  /** Per-subject receipts (M4): an isolated agent's command history is its own kind. */
+  private receiptsKind(agentId?: string) {
+    return agentId ? `${this.backend.receipts}:agent-${agentId}` : this.backend.receipts;
+  }
+  /** Per-subject lifecycle lease (M4): an isolated agent has its own lease row. */
+  private leaseId(agentId?: string) {
+    return agentId ? `agent:${agentId}` : "lease";
+  }
   get provider() {
     return this.backend.provider;
   }
-  private labels(owner: string) {
-    return computerIdentity(this.config, owner).labels;
+  private labels(owner: string, agentId?: string) {
+    return computerIdentity(this.config, owner, agentId).labels;
   }
   /** Whether the owner's computer runs, on whichever provider is configured. */
-  private async isRunning(owner: string) {
-    return (await this.backend.state(owner)) === "running";
+  private async isRunning(owner: string, agentId?: string) {
+    return (await this.backend.state(owner, agentId)) === "running";
   }
   private enabled() {
     if (!this.config.computerEnabled)
@@ -241,11 +252,16 @@ export class ComputerService {
         503,
       );
   }
-  private async acquire(owner: string, operation: Lease["operation"] = "operation") {
+  private async acquire(
+    owner: string,
+    operation: Lease["operation"] = "operation",
+    agentId?: string,
+  ) {
     this.enabled();
-    const previous = await this.db.get<Lease>(owner, "computer-state", "lease");
+    const leaseKey = this.leaseId(agentId);
+    const previous = await this.db.get<Lease>(owner, "computer-state", leaseKey);
     const lease = {
-      id: "lease",
+      id: leaseKey,
       token: randomUUID(),
       expiresAt: Date.now() + leaseDuration,
       stopping: false,
@@ -261,7 +277,7 @@ export class ComputerService {
       ? await this.db.compareAndSwap<Lease>(
           owner,
           "computer-state",
-          "lease",
+          leaseKey,
           { token: previous.token, expiresAt: previous.expiresAt },
           lease,
         )
@@ -274,8 +290,9 @@ export class ComputerService {
     owner: string,
     operation: (lease: Lease) => Promise<T>,
     kind: Lease["operation"] = "operation",
+    agentId?: string,
   ) {
-    const lease = await this.acquire(owner, kind);
+    const lease = await this.acquire(owner, kind, agentId);
     try {
       return await operation(lease);
     } finally {
@@ -285,38 +302,39 @@ export class ComputerService {
         await this.db.compareAndSwap(
           owner,
           "computer-state",
-          "lease",
+          this.leaseId(agentId),
           { token: lease.token },
           { executorDone: true },
         );
       await this.db.compareAndSwap(
         owner,
         "computer-state",
-        "lease",
+        this.leaseId(agentId),
         { token: lease.token, stopping: false },
         { expiresAt: 0 },
       );
-      await this.releaseStopped(owner, lease.token);
+      await this.releaseStopped(owner, lease.token, agentId);
     }
   }
-  private async releaseStopped(owner: string, token: string) {
+  private async releaseStopped(owner: string, token: string, agentId?: string) {
     await this.db.compareAndSwap(
       owner,
       "computer-state",
-      "lease",
+      this.leaseId(agentId),
       { token, stopping: true, stopConfirmed: true, executorDone: true, stopInFlight: false },
       { expiresAt: 0 },
     );
   }
-  private async commands(owner: string) {
-    const commands = await this.db.list<ComputerCommand>(owner, this.receipts);
-    const lease = await this.db.get<Lease>(owner, "computer-state", "lease");
+  private async commands(owner: string, agentId?: string) {
+    const receipts = this.receiptsKind(agentId);
+    const commands = await this.db.list<ComputerCommand>(owner, receipts);
+    const lease = await this.db.get<Lease>(owner, "computer-state", this.leaseId(agentId));
     if (!lease || lease.expiresAt <= Date.now()) {
       for (const command of commands)
         if (command.status === "running") {
           const saved = await this.db.compareAndSwap<ComputerCommand>(
             owner,
-            this.receipts,
+            receipts,
             command.id,
             { status: "running" },
             {
@@ -331,13 +349,13 @@ export class ComputerService {
     }
     return commands.sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 100);
   }
-  async snapshot(owner: string): Promise<ComputerSnapshot> {
+  async snapshot(owner: string, agentId?: string): Promise<ComputerSnapshot> {
     const base = {
       enabled: Boolean(this.config.computerEnabled),
       provider: this.provider,
       workspacePath: "/workspace" as const,
       network: this.backend.network,
-      commands: await this.commands(owner),
+      commands: await this.commands(owner, agentId),
     };
     if (!base.enabled)
       return {
@@ -349,7 +367,7 @@ export class ComputerService {
             : "Enable the Docker computer on the server to use its terminal and workspace files.",
       };
     try {
-      return { ...base, status: (await this.isRunning(owner)) ? "running" : "stopped" };
+      return { ...base, status: (await this.isRunning(owner, agentId)) ? "running" : "stopped" };
     } catch (error) {
       return {
         ...base,
@@ -361,21 +379,24 @@ export class ComputerService {
       };
     }
   }
-  async start(owner: string) {
-    await this.exclusive(owner, () => this.backend.start(owner));
-    return this.snapshot(owner);
+  async start(owner: string, agentId?: string) {
+    await this.exclusive(owner, () => this.backend.start(owner, agentId), "operation", agentId);
+    return this.snapshot(owner, agentId);
   }
-  async stop(owner: string) {
+  async stop(owner: string, agentId?: string) {
     this.enabled();
-    let lease = await this.db.get<Lease>(owner, "computer-state", "lease");
-    if (!lease || lease.expiresAt <= Date.now()) lease = await this.acquire(owner);
+    const leaseKey = this.leaseId(agentId);
+    const receipts = this.receiptsKind(agentId);
+    let lease = await this.db.get<Lease>(owner, "computer-state", leaseKey);
+    if (!lease || lease.expiresAt <= Date.now())
+      lease = await this.acquire(owner, "operation", agentId);
     else if ((lease.operation !== "command" && !lease.stopping) || lease.stopInFlight)
       throw new AppError("Computer is busy with another operation. Try Stop again shortly.", 409);
     const attempt = randomUUID();
     const stopping = await this.db.compareAndSwap<Lease>(
       owner,
       "computer-state",
-      "lease",
+      leaseKey,
       {
         token: lease.token,
         stopping: lease.stopping,
@@ -393,11 +414,11 @@ export class ComputerService {
     try {
       // Record intent before Docker Stop so a concurrently exiting command
       // cannot report success over the user's interruption.
-      for (const command of await this.db.list<ComputerCommand>(owner, this.receipts))
+      for (const command of await this.db.list<ComputerCommand>(owner, receipts))
         if (command.status === "running")
           await this.db.compareAndSwap(
             owner,
-            this.receipts,
+            receipts,
             command.id,
             { status: "running" },
             {
@@ -406,55 +427,57 @@ export class ComputerService {
               stderr: "Stopped by the user. Inspect the workspace before repeating this command.",
             },
           );
-      await this.backend.stop(owner);
+      await this.backend.stop(owner, agentId);
       await this.db.compareAndSwap(
         owner,
         "computer-state",
-        "lease",
+        leaseKey,
         { token: lease.token, stopAttempt: attempt },
         { stopInFlight: false, stopConfirmed: true },
       );
-      await this.releaseStopped(owner, lease.token);
+      await this.releaseStopped(owner, lease.token, agentId);
     } catch (error) {
       // Keep the command quarantine, but allow an explicit retry after a
       // transient Docker failure. Only an in-flight Stop excludes another Stop.
       await this.db.compareAndSwap(
         owner,
         "computer-state",
-        "lease",
+        leaseKey,
         { token: lease.token, stopAttempt: attempt },
         { stopInFlight: false, stopConfirmed: false },
       );
       throw error;
     }
-    return this.snapshot(owner);
+    return this.snapshot(owner, agentId);
   }
-  private async running(owner: string) {
+  private async running(owner: string, agentId?: string) {
     this.enabled();
-    return this.backend.running(owner);
+    return this.backend.running(owner, agentId);
   }
   async execute(
     owner: string,
     raw: unknown,
-    options: { idempotencyKey?: string; signal?: AbortSignal } = {},
+    options: { idempotencyKey?: string; signal?: AbortSignal; agentId?: string } = {},
   ): Promise<ComputerCommand> {
     this.enabled();
+    const agentId = options.agentId;
+    const receipts = this.receiptsKind(agentId);
     const args = computerCommandSchema.parse(raw),
       cwd = workspacePath(args.cwd);
     const id = options.idempotencyKey
       ? hash(`computer-command:${options.idempotencyKey}`)
       : randomUUID();
-    const previous = await this.db.get<ComputerCommand>(owner, this.receipts, id);
+    const previous = await this.db.get<ComputerCommand>(owner, receipts, id);
     if (previous) {
       if (previous.command !== args.command || previous.cwd !== cwd)
         throw new AppError("This operation ID already belongs to a different command", 409);
-      await this.commands(owner);
-      return (await this.db.get<ComputerCommand>(owner, this.receipts, id)) ?? previous;
+      await this.commands(owner, agentId);
+      return (await this.db.get<ComputerCommand>(owner, receipts, id)) ?? previous;
     }
     return this.exclusive(
       owner,
       async (lease) => {
-        const session = await this.running(owner);
+        const session = await this.running(owner, agentId);
         if (options.signal?.aborted)
           throw new AppError("Computer command was interrupted before execution", 409);
         const command: ComputerCommand = {
@@ -467,13 +490,13 @@ export class ComputerService {
           truncated: false,
           startedAt: new Date().toISOString(),
         };
-        const saved = await this.db.insertIfAbsent(owner, this.receipts, command);
+        const saved = await this.db.insertIfAbsent(owner, receipts, command);
         if (!saved) {
-          const existing = await this.db.get<ComputerCommand>(owner, this.receipts, id);
+          const existing = await this.db.get<ComputerCommand>(owner, receipts, id);
           if (existing) return existing;
           throw new AppError("Computer receipt could not be saved", 500);
         }
-        const active = await this.db.get<Lease>(owner, "computer-state", "lease");
+        const active = await this.db.get<Lease>(owner, "computer-state", this.leaseId(agentId));
         if (
           !active ||
           active.token !== lease.token ||
@@ -488,7 +511,7 @@ export class ComputerService {
           };
           const preserved = await this.db.compareAndSwap<ComputerCommand>(
             owner,
-            this.receipts,
+            receipts,
             id,
             { status: "running" },
             {
@@ -497,11 +520,9 @@ export class ComputerService {
               completedAt: stopped.completedAt,
             },
           );
-          return (
-            preserved ?? (await this.db.get<ComputerCommand>(owner, this.receipts, id)) ?? stopped
-          );
+          return preserved ?? (await this.db.get<ComputerCommand>(owner, receipts, id)) ?? stopped;
         }
-        const receipt = await this.db.get<ComputerCommand>(owner, this.receipts, id);
+        const receipt = await this.db.get<ComputerCommand>(owner, receipts, id);
         if (receipt && receipt.status !== "running") return receipt;
         let result: DockerResult;
         try {
@@ -524,7 +545,7 @@ export class ComputerService {
           const cleanup = await this.db.compareAndSwap<Lease>(
             owner,
             "computer-state",
-            "lease",
+            this.leaseId(agentId),
             { token: lease.token, stopping: false },
             {
               stopping: true,
@@ -542,7 +563,7 @@ export class ComputerService {
               await this.db.compareAndSwap(
                 owner,
                 "computer-state",
-                "lease",
+                this.leaseId(agentId),
                 { token: lease.token, stopAttempt: attempt },
                 { stopInFlight: false, stopConfirmed: true },
               );
@@ -550,7 +571,7 @@ export class ComputerService {
               await this.db.compareAndSwap(
                 owner,
                 "computer-state",
-                "lease",
+                this.leaseId(agentId),
                 { token: lease.token, stopAttempt: attempt },
                 { stopInFlight: false, stopConfirmed: false },
               );
@@ -576,20 +597,21 @@ export class ComputerService {
         };
         const finished = await this.db.compareAndSwap<ComputerCommand>(
           owner,
-          this.receipts,
+          receipts,
           id,
           { status: "running" },
           { ...final },
         );
         if (finished) return finished;
-        const interrupted = await this.db.get<ComputerCommand>(owner, this.receipts, id);
-        return this.db.put(owner, this.receipts, {
+        const interrupted = await this.db.get<ComputerCommand>(owner, receipts, id);
+        return this.db.put(owner, receipts, {
           ...final,
           status: "interrupted",
           stderr: [result.stderr, interrupted?.stderr].filter(Boolean).join("\n"),
         });
       },
       "command",
+      agentId,
     );
   }
   private async file<T>(
@@ -598,12 +620,13 @@ export class ComputerService {
     rawPath: string,
     text?: string,
     base64?: string,
+    agentId?: string,
   ): Promise<T> {
     const path = workspacePath(rawPath);
     if (text !== undefined && Buffer.byteLength(text) > fileLimit)
       throw new AppError("Text files must be 256 KB or smaller", 413);
     return this.exclusive(owner, async () => {
-      const session = await this.running(owner);
+      const session = await this.running(owner, agentId);
       const input = JSON.stringify({ operation, path, text, base64 });
       const maxOutputBytes = operation === "read_pdf" ? 15 * 1024 * 1024 : 2 * 1024 * 1024;
       // On E2B the request crosses the network on stdin after the process starts, so
@@ -632,148 +655,177 @@ export class ComputerService {
   /** Desktop stream URL for the owner's running E2B desktop (e2b-desktop provider only).
    * The first connection takes the lifecycle lease so it cannot race startup or Stop.
    * Cached viewers only check the stream and never block commands or actions. */
-  async desktopUrl(owner: string) {
+  async desktopUrl(owner: string, agentId?: string) {
     const desktop = this.desktopOnly();
     return {
-      url: await desktop.desktopUrl(this.labels(owner), (work) => this.exclusive(owner, work)),
+      url: await desktop.desktopUrl(this.labels(owner, agentId), (work) =>
+        this.exclusive(owner, work, "operation", agentId),
+      ),
     };
   }
   /** One screenshot, click, key or typing action on the running desktop, recorded as a
    * receipt in a separate action history. A stopped computer fails; it is never resumed here. */
-  async desktopAction(owner: string, raw: unknown, options: { idempotencyKey?: string } = {}) {
+  async desktopAction(
+    owner: string,
+    raw: unknown,
+    options: { idempotencyKey?: string; agentId?: string } = {},
+  ) {
     const desktop = this.desktopOnly();
+    const agentId = options.agentId;
+    const actionsKind = agentId
+      ? `computer-desktop-actions:agent-${agentId}`
+      : "computer-desktop-actions";
+    const screensKind = agentId
+      ? `computer-desktop-screens:agent-${agentId}`
+      : "computer-desktop-screens";
     const action = desktopActionSchema.parse(raw);
     const id = options.idempotencyKey
       ? hash(`computer-desktop-action:${options.idempotencyKey}`)
       : randomUUID();
     // The display label truncates typed text, so bind the complete validated input.
     const actionHash = hash(JSON.stringify(action));
-    return this.exclusive(owner, async () => {
-      const previous = options.idempotencyKey
-        ? await this.db.get<ComputerCommand>(owner, "computer-desktop-actions", id)
-        : null;
-      if (previous) {
-        if (previous.actionHash !== actionHash)
-          throw new AppError(
-            "This operation ID already belongs to a different desktop action",
-            409,
-          );
-        // Only the latest image is retained. Never dispatch again just to refresh it.
-        const screen = await this.latestScreenshot(owner, id).catch(() => null);
-        const image = screen?.bytes ?? Buffer.alloc(0);
-        return {
-          receipt: previous,
-          width: resolution[0],
-          height: resolution[1],
-          image,
-          mimeType: screen?.mimeType ?? "image/jpeg",
-          data: image.toString("base64"),
-          uncertain: previous.status === "interrupted",
-          warning:
-            "This operation ID already has a receipt; no new desktop input was sent. " +
-            (screen
-              ? "The saved screenshot is attached."
-              : "Take a fresh screenshot before deciding what to do next."),
-        };
-      }
-      const receipt: ComputerCommand = {
-        id,
-        command: describeDesktopAction(action),
-        ...(options.idempotencyKey ? { actionHash } : {}),
-        cwd: "/workspace",
-        status: "succeeded",
-        stdout: "",
-        stderr: "",
-        truncated: false,
-        startedAt: new Date().toISOString(),
-      };
-      let shot: Awaited<ReturnType<typeof desktop.act>>;
-      try {
-        shot = await desktop.act(this.labels(owner), action, async () => {
-          // Save intent before dispatch: a process crash must not erase uncertain input.
-          await this.db.put(owner, "computer-desktop-actions", {
-            ...receipt,
-            status: "interrupted",
-            stderr:
-              "Desktop input is being dispatched; its outcome is unknown until confirmed. Inspect a fresh screenshot before repeating the action; do not automatically retry it.",
-          });
-        });
-      } catch (error) {
-        if (!(error instanceof AppError && error.status === 409))
-          await this.db.put(owner, "computer-desktop-actions", {
-            ...receipt,
-            status: "failed",
-            stderr: error instanceof Error ? error.message : "Desktop action failed",
-            completedAt: new Date().toISOString(),
-          });
-        throw error;
-      }
-      const saved: ComputerCommand = {
-        ...receipt,
-        status: shot.uncertain ? "interrupted" : "succeeded",
-        ...(shot.uncertain ? {} : { exitCode: 0 }),
-        stdout: shot.warning ?? `Screenshot ${shot.width}x${shot.height}`,
-        stderr: shot.uncertain ? (shot.warning ?? "Desktop input outcome is unknown") : "",
-        completedAt: new Date().toISOString(),
-      };
-      const data = Buffer.from(shot.image).toString("base64");
-      let warning = shot.warning;
-      try {
-        await this.db.put(owner, "computer-desktop-actions", saved);
-        if (data) {
-          const directory = join(this.config.dataDir, "desktop-screens");
-          await mkdir(directory, { recursive: true, mode: 0o700 });
-          const blob = `${hash(owner)}.jpg`;
-          const temporary = join(directory, `${receipt.id}.tmp`);
-          try {
-            await writeFile(temporary, shot.image, { mode: 0o600, flag: "wx" });
-            await rename(temporary, join(directory, blob));
-          } finally {
-            await unlink(temporary).catch(() => {});
-          }
-          await this.db.put<Screen>(owner, "computer-desktop-screens", {
-            id: "latest",
-            receiptId: saved.id,
-            mimeType: shot.mimeType,
-            blob,
-            takenAt: saved.completedAt,
-          });
+    return this.exclusive(
+      owner,
+      async () => {
+        const previous = options.idempotencyKey
+          ? await this.db.get<ComputerCommand>(owner, actionsKind, id)
+          : null;
+        if (previous) {
+          if (previous.actionHash !== actionHash)
+            throw new AppError(
+              "This operation ID already belongs to a different desktop action",
+              409,
+            );
+          // Only the latest image is retained. Never dispatch again just to refresh it.
+          const screen = await this.latestScreenshot(owner, id, agentId).catch(() => null);
+          const image = screen?.bytes ?? Buffer.alloc(0);
+          return {
+            receipt: previous,
+            width: resolution[0],
+            height: resolution[1],
+            image,
+            mimeType: screen?.mimeType ?? "image/jpeg",
+            data: image.toString("base64"),
+            uncertain: previous.status === "interrupted",
+            warning:
+              "This operation ID already has a receipt; no new desktop input was sent. " +
+              (screen
+                ? "The saved screenshot is attached."
+                : "Take a fresh screenshot before deciding what to do next."),
+          };
         }
-      } catch {
-        warning = shot.uncertain
-          ? `${shot.warning} Its final receipt or screenshot could not be saved.`
-          : "Action performed; its receipt or screenshot could not be saved. Take a screenshot before retrying the action.";
-      }
-      return { receipt: saved, ...shot, data, warning };
-    });
+        const receipt: ComputerCommand = {
+          id,
+          command: describeDesktopAction(action),
+          ...(options.idempotencyKey ? { actionHash } : {}),
+          cwd: "/workspace",
+          status: "succeeded",
+          stdout: "",
+          stderr: "",
+          truncated: false,
+          startedAt: new Date().toISOString(),
+        };
+        let shot: Awaited<ReturnType<typeof desktop.act>>;
+        try {
+          shot = await desktop.act(this.labels(owner, agentId), action, async () => {
+            // Save intent before dispatch: a process crash must not erase uncertain input.
+            await this.db.put(owner, actionsKind, {
+              ...receipt,
+              status: "interrupted",
+              stderr:
+                "Desktop input is being dispatched; its outcome is unknown until confirmed. Inspect a fresh screenshot before repeating the action; do not automatically retry it.",
+            });
+          });
+        } catch (error) {
+          if (!(error instanceof AppError && error.status === 409))
+            await this.db.put(owner, actionsKind, {
+              ...receipt,
+              status: "failed",
+              stderr: error instanceof Error ? error.message : "Desktop action failed",
+              completedAt: new Date().toISOString(),
+            });
+          throw error;
+        }
+        const saved: ComputerCommand = {
+          ...receipt,
+          status: shot.uncertain ? "interrupted" : "succeeded",
+          ...(shot.uncertain ? {} : { exitCode: 0 }),
+          stdout: shot.warning ?? `Screenshot ${shot.width}x${shot.height}`,
+          stderr: shot.uncertain ? (shot.warning ?? "Desktop input outcome is unknown") : "",
+          completedAt: new Date().toISOString(),
+        };
+        const data = Buffer.from(shot.image).toString("base64");
+        let warning = shot.warning;
+        try {
+          await this.db.put(owner, actionsKind, saved);
+          if (data) {
+            const directory = join(this.config.dataDir, "desktop-screens");
+            await mkdir(directory, { recursive: true, mode: 0o700 });
+            const blob = `${hash(agentId ? `${owner}:agent:${agentId}` : owner)}.jpg`;
+            const temporary = join(directory, `${receipt.id}.tmp`);
+            try {
+              await writeFile(temporary, shot.image, { mode: 0o600, flag: "wx" });
+              await rename(temporary, join(directory, blob));
+            } finally {
+              await unlink(temporary).catch(() => {});
+            }
+            await this.db.put<Screen>(owner, screensKind, {
+              id: "latest",
+              receiptId: saved.id,
+              mimeType: shot.mimeType,
+              blob,
+              takenAt: saved.completedAt,
+            });
+          }
+        } catch {
+          warning = shot.uncertain
+            ? `${shot.warning} Its final receipt or screenshot could not be saved.`
+            : "Action performed; its receipt or screenshot could not be saved. Take a screenshot before retrying the action.";
+        }
+        return { receipt: saved, ...shot, data, warning };
+      },
+      "operation",
+      agentId,
+    );
   }
   /** The latest desktop screenshot, or the one `receiptId` took if it is still the latest. */
-  async latestScreenshot(owner: string, receiptId?: string) {
+  async latestScreenshot(owner: string, receiptId?: string, agentId?: string) {
     this.desktopOnly();
-    const shot = await this.db.get<Screen>(owner, "computer-desktop-screens", "latest");
+    const screensKind = agentId
+      ? `computer-desktop-screens:agent-${agentId}`
+      : "computer-desktop-screens";
+    const subject = agentId ? `${owner}:agent:${agentId}` : owner;
+    const shot = await this.db.get<Screen>(owner, screensKind, "latest");
     if (!shot || (receiptId && shot.receiptId !== receiptId))
       throw new AppError("No desktop screenshot yet", 404);
     return {
       mimeType: shot.mimeType,
       bytes:
-        shot.blob === `${hash(owner)}.jpg`
+        shot.blob === `${hash(subject)}.jpg`
           ? await readFile(join(this.config.dataDir, "desktop-screens", shot.blob))
           : Buffer.from(shot.data ?? "", "base64"),
     };
   }
-  list(owner: string, path = "/workspace") {
-    return this.file<ComputerDirectory>(owner, "list", path);
+  list(owner: string, path = "/workspace", agentId?: string) {
+    return this.file<ComputerDirectory>(owner, "list", path, undefined, undefined, agentId);
   }
-  read(owner: string, path: string) {
-    return this.file<{ path: string; text: string }>(owner, "read", path);
+  read(owner: string, path: string, agentId?: string) {
+    return this.file<{ path: string; text: string }>(
+      owner,
+      "read",
+      path,
+      undefined,
+      undefined,
+      agentId,
+    );
   }
-  write(owner: string, path: string, text: string) {
-    return this.file<{ path: string }>(owner, "write", path, text);
+  write(owner: string, path: string, text: string, agentId?: string) {
+    return this.file<{ path: string }>(owner, "write", path, text, undefined, agentId);
   }
-  mkdir(owner: string, path: string) {
-    return this.file<{ path: string }>(owner, "mkdir", path);
+  mkdir(owner: string, path: string, agentId?: string) {
+    return this.file<{ path: string }>(owner, "mkdir", path, undefined, undefined, agentId);
   }
-  async writePdf(owner: string, path: string, bytes: Uint8Array) {
+  async writePdf(owner: string, path: string, bytes: Uint8Array, agentId?: string) {
     if (bytes.length > 10 * 1024 * 1024 || Buffer.from(bytes.subarray(0, 5)).toString() !== "%PDF-")
       throw new AppError("Choose a PDF of 10 MB or smaller", 422);
     return this.file<{ path: string }>(
@@ -782,16 +834,30 @@ export class ComputerService {
       path,
       undefined,
       Buffer.from(bytes).toString("base64"),
+      agentId,
     );
   }
   // ponytail: text files over 256 KB hit write()'s cap; chunked writes if that bites.
-  async importFile(owner: string, path: string, file: { mimeType: string }, bytes: Uint8Array) {
+  async importFile(
+    owner: string,
+    path: string,
+    file: { mimeType: string },
+    bytes: Uint8Array,
+    agentId?: string,
+  ) {
     return file.mimeType === "application/pdf"
-      ? this.writePdf(owner, path, bytes)
-      : this.write(owner, path, Buffer.from(bytes).toString("utf8"));
+      ? this.writePdf(owner, path, bytes, agentId)
+      : this.write(owner, path, Buffer.from(bytes).toString("utf8"), agentId);
   }
-  async pdfBytes(owner: string, path: string) {
-    const result = await this.file<{ path: string; base64: string }>(owner, "read_pdf", path);
+  async pdfBytes(owner: string, path: string, agentId?: string) {
+    const result = await this.file<{ path: string; base64: string }>(
+      owner,
+      "read_pdf",
+      path,
+      undefined,
+      undefined,
+      agentId,
+    );
     return { name: posix.basename(path), bytes: Buffer.from(result.base64, "base64") };
   }
 }

@@ -82,6 +82,8 @@ export interface Config {
   computerProvider?: ComputerProvider;
   computerE2bTemplate?: string;
   e2bApiKey?: string;
+  /** Opt-in alternate container runtime (e.g. "runsc" for gVisor). Unset = default runtime. */
+  computerRuntime?: string;
   allowedOrigins: string[];
   trustProxy?: boolean;
 }
@@ -214,6 +216,11 @@ export function readConfig(): Config {
     computerProvider,
     computerE2bTemplate: process.env.COMPUTER_E2B_TEMPLATE?.trim() || "desktop",
     e2bApiKey,
+    computerRuntime: /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(
+      process.env.COMPUTER_RUNTIME?.trim() ?? "",
+    )
+      ? process.env.COMPUTER_RUNTIME!.trim()
+      : undefined,
     composioApiKey: process.env.COMPOSIO_API_KEY?.trim() || undefined,
     composioBaseUrl: process.env.COMPOSIO_BASE_URL?.trim() || undefined,
     allowedOrigins: (

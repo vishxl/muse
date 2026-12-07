@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import {
+  DEFAULT_EGRESS_POLICY,
+  type EgressPolicy,
+  parseEgressPolicy,
+} from "../../../packages/domain/src/egress.ts";
+import {
   type ComputerService,
   computerCommandSchema,
   computerPathSchema,
@@ -13,6 +18,23 @@ export function computerRoutes(computer: ComputerService, files: Files) {
   app.get("/", async (c) => c.json(await computer.snapshot(c.get("owner"))));
   app.post("/start", async (c) => c.json(await computer.start(c.get("owner"))));
   app.post("/stop", async (c) => c.json(await computer.stop(c.get("owner"))));
+  // Network egress policy (M4): what the browser worker's proxy enforces for
+  // this owner's sessions. Unset = the worker's default blocklist posture.
+  app.get("/egress", async (c) =>
+    c.json(
+      (await computer.db.get<EgressPolicy>(c.get("owner"), "egress-policies", "default")) ??
+        DEFAULT_EGRESS_POLICY,
+    ),
+  );
+  app.put("/egress", async (c) => {
+    const policy = parseEgressPolicy(await c.req.json());
+    await computer.db.put(c.get("owner"), "egress-policies", {
+      ...policy,
+      id: "default",
+      updatedAt: new Date().toISOString(),
+    });
+    return c.json(policy);
+  });
   // Live desktop stream (e2b-desktop provider). The URL carries a per-stream VNC
   // password, never the E2B API key; repeated calls return the same stream.
   app.get("/desktop", async (c) => c.json(await computer.desktopUrl(c.get("owner"))));

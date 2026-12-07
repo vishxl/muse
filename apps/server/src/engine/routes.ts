@@ -32,6 +32,7 @@ const agentInputSchema = z.object({
   tone: z.enum(["warm", "concise", "thoughtful"]).default("warm"),
   avatar: z.enum(["sky", "sand", "lilac"]).optional(),
   type: z.enum(["native", "remote-agui"]).default("native"),
+  isolated: z.boolean().optional(),
 });
 const agentPatchSchema = z
   .object({
@@ -42,6 +43,7 @@ const agentPatchSchema = z
     tone: z.enum(["warm", "concise", "thoughtful"]).optional(),
     avatar: z.enum(["sky", "sand", "lilac"]).nullable().optional(),
     status: z.enum(["active", "paused"]).optional(),
+    isolated: z.boolean().optional(),
   });
 const policyInputSchema = z.object({
   match: z.object({
@@ -212,6 +214,7 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
       ...(body.avatar ? { avatar: body.avatar } : {}),
       type: body.type,
       status: "active",
+      ...(body.isolated ? { isolated: true } : {}),
       configVersion: 0,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -242,6 +245,7 @@ export function agentRoutes(service: AgentService): Hono<{ Variables: { owner: s
         ...("tone" in body ? { tone: body.tone } : {}),
         ...("avatar" in body ? { avatar: body.avatar } : {}),
         ...("status" in body ? { status: body.status } : {}),
+        ...("isolated" in body ? { isolated: body.isolated } : {}),
         configVersion: existing.configVersion + 1,
         updatedAt: new Date().toISOString(),
       },

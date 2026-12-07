@@ -24,7 +24,13 @@ export function computerTools(
   files: Files,
   owner: string,
   scope: string,
-  options: { before?: () => Promise<void>; signal?: AbortSignal; readOnly?: boolean } = {},
+  options: {
+    before?: () => Promise<void>;
+    signal?: AbortSignal;
+    readOnly?: boolean;
+    /** Isolated-agent scope (M4): targets the agent's own computer when set. */
+    agentId?: string;
+  } = {},
 ) {
   const tool = <T extends z.ZodType>(
     name: string,
@@ -52,7 +58,7 @@ export function computerTools(
         ? "Inspect the real desktop computer status and durable command receipts"
         : "Inspect the real Docker computer status and durable command receipts",
       z.object({}),
-      async () => computer.snapshot(owner),
+      async () => computer.snapshot(owner, options.agentId),
     ),
     ...(options.readOnly
       ? []
@@ -63,13 +69,13 @@ export function computerTools(
               ? "Start the configured private Linux desktop computer"
               : "Start the configured private Linux computer with networking disabled",
             z.object({}),
-            async () => computer.start(owner),
+            async () => computer.start(owner, options.agentId),
           ),
           tool(
             "stop_computer",
             "Stop the private Linux computer while preserving /workspace",
             z.object({}),
-            async () => computer.stop(owner),
+            async () => computer.stop(owner, options.agentId),
           ),
         ]),
     tool(
@@ -78,6 +84,7 @@ export function computerTools(
       computerCommandSchema.extend({ operationId: z.string().min(1).max(120) }),
       async ({ operationId, ...args }) =>
         computer.execute(owner, args, {
+          agentId: options.agentId,
           idempotencyKey: `${scope}:${operationId}`,
           signal: options.signal,
         }),
@@ -86,13 +93,13 @@ export function computerTools(
       "list_computer_files",
       "List files in the computer workspace",
       computerPathSchema,
-      async ({ path }) => computer.list(owner, path),
+      async ({ path }) => computer.list(owner, path, options.agentId),
     ),
     tool(
       "read_computer_file",
       "Read a UTF-8 file up to 256 KB inside /workspace",
       computerPathSchema,
-      async ({ path }) => computer.read(owner, path),
+      async ({ path }) => computer.read(owner, path, options.agentId),
     ),
     ...(options.readOnly
       ? []
@@ -101,13 +108,13 @@ export function computerTools(
             "write_computer_file",
             "Save a UTF-8 file up to 256 KB inside /workspace",
             computerWriteSchema,
-            async ({ path, text }) => computer.write(owner, path, text),
+            async ({ path, text }) => computer.write(owner, path, text, options.agentId),
           ),
           tool(
             "mkdir_computer",
             "Create a directory inside /workspace",
             computerPathSchema,
-            async ({ path }) => computer.mkdir(owner, path),
+            async ({ path }) => computer.mkdir(owner, path, options.agentId),
           ),
           tool(
             "import_computer_file",
@@ -121,6 +128,7 @@ export function computerTools(
                 path,
                 await files.get(owner, fileId),
                 await files.bytes(owner, fileId),
+                options.agentId,
               ),
           ),
           ...(computer.provider === "e2b-desktop"
@@ -131,6 +139,7 @@ export function computerTools(
                   desktopActionSchema.safeExtend({ operationId: z.string().min(1).max(120) }),
                   async ({ operationId, ...action }) => {
                     const shot = await computer.desktopAction(owner, action, {
+                      agentId: options.agentId,
                       idempotencyKey: `${scope}:${operationId}`,
                     });
                     // A text part plus an image part: the model sees the screenshot in this
@@ -171,7 +180,7 @@ export function computerTools(
             "Import a completed workspace PDF into app Files",
             computerPathSchema,
             async ({ path }) => {
-              const { name, bytes } = await computer.pdfBytes(owner, path);
+              const { name, bytes } = await computer.pdfBytes(owner, path, options.agentId);
               return files.import(owner, name, bytes, `Computer: ${path}`);
             },
           ),

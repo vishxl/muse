@@ -211,11 +211,18 @@ export async function executeModelTask(
     await checkpoint();
     return result;
   };
+  // Resolved before the tool list: an isolated agent (M4) scopes computer work
+  // to its own container/volume/lease; everyone else shares the owner's computer.
+  const resolved = await resolveAgent(service.db, owner, task.state.agentId as string | undefined);
+  const computerAgentId = resolved.agent?.isolated
+    ? (task.state.agentId as string | undefined)
+    : undefined;
   const tools = [
     // Sub-agents are read-only researchers: no writes, no approvals, no delegation.
     ...computerTools(service.computer, service.files, owner, `task:${task.id}`, {
       signal: ctx.signal,
       readOnly: child,
+      agentId: computerAgentId,
       before: async () => {
         if (outcome) throw new Error("Task is waiting or finished; do not perform more actions");
         await ctx.guard();
@@ -617,7 +624,6 @@ export async function executeModelTask(
       },
     ),
   ];
-  const resolved = await resolveAgent(service.db, owner, task.state.agentId as string | undefined);
   const memories = await service.db.list<{ text: string; source: string }>(owner, "memories");
   // Legacy memories (old store) plus the scoped memory items, rendered as a
   // quoted data block — the raw JSON dump read as instructions was the R3 gap.

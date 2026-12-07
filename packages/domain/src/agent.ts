@@ -158,6 +158,8 @@ export interface AgentRecord {
   status: "active" | "paused";
   /** Tool names this agent may use; empty/absent = unrestricted (M2 consumes). */
   toolGrants?: string[];
+  /** Opt-in: this agent's task runs get their own computer container/volume/lease. */
+  isolated?: boolean;
   configVersion: number;
   createdAt: string;
   updatedAt: string;

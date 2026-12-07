@@ -8,6 +8,11 @@ import {
   request,
 } from "node:http";
 import { connect, type Socket } from "node:net";
+import {
+  DEFAULT_EGRESS_POLICY,
+  type EgressPolicy,
+  hostAllowed,
+} from "../../../packages/domain/src/egress.ts";
 import { validatePublicUrl } from "./network.ts";
 
 /** All upstream sockets connect to a validated IP, never a second DNS lookup. */
@@ -16,12 +21,16 @@ export async function startEgressProxy(
     options: RequestOptions,
     onResponse: (response: IncomingMessage) => void,
   ) => ClientRequest = request,
+  // Egress policy (M4): read live per request so a policy update applies to
+  // new requests without restarting the proxy.
+  getPolicy: () => EgressPolicy = () => DEFAULT_EGRESS_POLICY,
 ) {
   const sockets = new Set<Socket>();
   const server = createServer(async (incoming, response) => {
     try {
       const target = await validatePublicUrl(incoming.url ?? "");
       if (target.url.protocol !== "http:") throw new Error("HTTP proxy requires HTTP URL");
+      if (!hostAllowed(getPolicy(), target.url.hostname)) throw new Error("Not allowlisted");
       const headers: OutgoingHttpHeaders = { ...incoming.headers, host: target.url.host };
       delete headers["proxy-authorization"];
       delete headers["proxy-connection"];
@@ -62,6 +71,7 @@ export async function startEgressProxy(
       if (!/^(?:\[[0-9a-f:]+\]|[a-z0-9.-]+):443$/i.test(authority))
         throw new Error("Invalid tunnel");
       const target = await validatePublicUrl(`https://${authority}`);
+      if (!hostAllowed(getPolicy(), target.url.hostname)) throw new Error("Not allowlisted");
       if (client.destroyed) return;
       const upstream = connect({ host: target.address, port: 443, family: target.family });
       sockets.add(upstream);
