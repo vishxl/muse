@@ -1,0 +1,15 @@
+lsof -ti :8787 -sTCP:LISTEN   # server
+lsof -ti :8790 -sTCP:LISTEN   # browser worker
+
+# kill
+kill -9 $(lsof -ti :8787 -sTCP:LISTEN) $(lsof -ti :8790 -sTCP:LISTEN)
+
+# restart (from /Users/vishal/personal_agent/openmuse)
+cd /Users/vishal/personal_agent/openmuse
+export PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH"
+nohup node --env-file=.env --import tsx apps/worker/src/index.ts > /tmp/openmuse-worker.log 2>&1 &
+nohup node --env-file=.env dist/apps/server/src/index.js > /tmp/openmuse-local.log 2>&1 &
+
+# verify
+curl -s -m 5 -o /dev/null -w "server=%{http_code}\n" http://localhost:8787/api/health
+curl -s -m 5 -o /dev/null -w "worker=%{http_code}\n" http://localhost:8790/health
